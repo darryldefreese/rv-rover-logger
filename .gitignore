@@ -1,0 +1,18 @@
+# private per-install configuration (share separately)
+config.env
+.env
+
+# logged data
+*.csv
+*.log
+
+# python
+__pycache__/
+*.pyc
+.venv/
+bt2-venv/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

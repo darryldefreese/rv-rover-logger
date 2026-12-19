@@ -1,0 +1,156 @@
+# rv-rover-logger
+
+A strictly **read-only** 1-minute CSV logger and small HTTP JSON API for a
+**Renogy Rover Boost** MPPT charge controller (e.g. `RCC10RVRB`) fitted with a
+**Renogy BT-2** Bluetooth module, designed to run on a Raspberry Pi.
+
+Every minute the logger connects to the BT-2 over Bluetooth LE, reads two blocks
+of live telemetry registers (about 3 seconds connected), appends one timestamped
+row to a CSV file, and disconnects straight away so the phone/tablet app can use
+the BT-2. The HTTP API only reads that CSV file; it never touches Bluetooth.
+
+## Strictly read-only design
+
+- The only Modbus function code the logger can emit is **`0x03` (Read Holding
+  Registers)**. There is no write path (`0x06` / `0x10`) anywhere in the code.
+- Only two register blocks are whitelisted: `0x0100` (18 registers) and
+  `0x0112` (18 registers), the dynamic telemetry blocks. Any other request is
+  refused before it is sent (`req()` asserts against the whitelist).
+- Responses are validated (device address, function code, byte count, length and
+  Modbus CRC-16) before a row is written.
+- The HTTP API accepts **GET** (and CORS `OPTIONS`) only; `POST`, `PUT`,
+  `PATCH` and `DELETE` return `405`.
+- The BT-2 accepts one Bluetooth connection at a time. If the Renogy app is
+  connected, that minute is skipped and logged as `skip: ...`; the next minute
+  tries again. Runs are wrapped in `flock` and `timeout` so they never overlap.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `rover_logger.py` | One read-only BLE pull; appends a row to the CSV. Run from cron every minute. |
+| `rover_api.py` | Read-only HTTP JSON API serving the CSV (Python standard library only). |
+| `ensure_rover_api.sh` | Starts `rover_api.py` if it is not running (for `@reboot` / periodic cron). |
+| `config.env.example` | Template for your private, gitignored `config.env`. |
+| `requirements.txt` | `bleak` (needed by the logger only). |
+| `tests/test_rover.py` | `unittest` suite (no Bluetooth or third-party packages needed). |
+
+## Configuration
+
+Settings come from environment variables. If a `config.env` file exists next to
+the scripts, it is loaded automatically; variables already set in the
+environment take precedence.
+
+```
+cp config.env.example config.env
+# edit config.env: set ROVER_BT2_MAC to your BT-2 module's Bluetooth address
+```
+
+| Variable | Used by | Default | Meaning |
+|---|---|---|---|
+| `ROVER_BT2_MAC` | logger | *(required)* | Bluetooth address of the BT-2 module, `AA:BB:CC:DD:EE:FF`. The logger exits with a clear message if it is unset. |
+| `ROVER_TZ` | logger, API | `America/New_York` | Time zone for CSV timestamps, logs and staleness. |
+| `ROVER_DATA_DIR` | logger, API | script directory | Directory for `rover-1min.csv` and `logger.log`. |
+| `ROVER_CSV_PATH` | logger, API | `<ROVER_DATA_DIR>/rover-1min.csv` | Full path of the CSV. |
+| `ROVER_API_HOST` | API | `0.0.0.0` | API bind address. |
+| `ROVER_API_PORT` | API | `8582` | API port. |
+| `ROVER_PYTHON` | `ensure_rover_api.sh` | `$HOME/bt2-venv/bin/python` if present, else `python3` | Interpreter used to start the API. |
+
+Find your BT-2 address with `bluetoothctl scan on` (it advertises as
+`BT-TH-XXXXXX`) or in the Renogy app.
+
+## Raspberry Pi setup
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv bluez
+git clone https://github.com/darryldefreese/rv-rover-logger.git ~/rv-rover-logger
+cd ~/rv-rover-logger
+python3 -m venv ~/bt2-venv
+~/bt2-venv/bin/pip install -r requirements.txt
+
+cp config.env.example config.env
+nano config.env          # set ROVER_BT2_MAC
+
+# Make sure Bluetooth is unblocked (persistently)
+sudo rfkill unblock bluetooth
+sudo hciconfig hci0 up    # or: bluetoothctl power on
+rfkill list bluetooth
+
+# One manual test pull
+~/bt2-venv/bin/python rover_logger.py
+tail -2 rover-1min.csv
+```
+
+The account running the logger needs permission to use Bluetooth (membership of
+the `bluetooth` group, or run via a user that BlueZ allows).
+
+### Cron
+
+`crontab -e`:
+
+```cron
+* * * * *   /usr/bin/flock -n /tmp/rover-bt2-logger.lock /usr/bin/timeout 30 $HOME/bt2-venv/bin/python $HOME/rv-rover-logger/rover_logger.py >> $HOME/rv-rover-logger/logger.log 2>&1
+@reboot     $HOME/rv-rover-logger/ensure_rover_api.sh
+*/5 * * * * $HOME/rv-rover-logger/ensure_rover_api.sh
+```
+
+`logger.log` is trimmed automatically when it grows past 64 KB.
+
+## CSV columns
+
+`timestamp_et, battery_v, rover_soc_pct, charge_a, pv_v, pv_a, pv_w, state_code,
+state_name, controller_temp_c, battery_temp_c, today_min_v, today_max_v,
+today_max_a, today_max_w, today_ah, today_wh, faults_hex, connect_s`
+
+(The `timestamp_et` column name is kept for compatibility; it holds local time
+in `ROVER_TZ`.) Charging states: 0 Not Charging, 1 Activated, 2 MPPT,
+3 Equalizing, 4 Boost, 5 Float, 6 Current Limiting. Temperatures use the
+Renogy sign-bit encoding (bit 7 set = negative).
+
+## HTTP API
+
+Base URL: `http://<pi-host>:8582`. CORS is open (`Access-Control-Allow-Origin: *`)
+and responses are `Cache-Control: no-store`.
+
+| Endpoint | Description |
+|---|---|
+| `GET /health` | `{"ok": true}` |
+| `GET /rover/latest` | Latest CSV row as JSON, plus `timestamp_iso`, `age_seconds` and `stale` (`true` when older than 5 minutes). `503` if there are no readings yet. |
+| `GET /rover/history?hours=24` | Points from the last `hours` hours (1–168, default 24), evenly downsampled to at most 360 points. Each point: `t` (ISO timestamp), `pv_w`, `pv_v`, `battery_v`, `charge_a`, `state_code`, `today_wh`. |
+| `GET /rover/csv` | Download the full CSV. |
+
+Example `/rover/latest` response:
+
+```json
+{"ok":true,"timestamp_et":"2026-12-19 07:31:07","timestamp_iso":"2026-12-19T07:31:07-05:00","age_seconds":20,"stale":false,"battery_v":53.1,"rover_soc_pct":100,"charge_a":0.0,"pv_v":14.6,"pv_a":0.0,"pv_w":0,"state_code":2,"state_name":"MPPT","controller_temp_c":11,"battery_temp_c":25,"today_min_v":53.0,"today_max_v":53.1,"today_max_a":0.0,"today_max_w":0,"today_ah":0,"today_wh":0,"faults_hex":"00000000","connect_s":4.31}
+```
+
+```bash
+curl http://localhost:8582/rover/latest
+curl "http://localhost:8582/rover/history?hours=24"
+```
+
+The API has no authentication; keep it on your LAN / private network (for
+example a VPN such as Tailscale) and do not expose port 8582 to the internet.
+
+## RV Remote integration
+
+[RV Remote](https://github.com/darryldefreese/rv-remote) has an optional
+read-only **Solar / Rover** card that polls `/rover/latest` and
+`/rover/history?hours=24` (for a 24-hour sparkline). Point it at this API by
+setting `ROVER_API_URL` in RV Remote's gitignored `Config.local.xcconfig`, e.g.
+`ROVER_API_URL = http://<pi-host>:8582`. The card is independent of the RV
+controls: if the Pi or API is unreachable, the card simply shows the Pi as
+offline and every other RV Remote function keeps working.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Private files
+
+`config.env`, `*.csv` and `*.log` are gitignored so device addresses and
+logged data are never committed.
