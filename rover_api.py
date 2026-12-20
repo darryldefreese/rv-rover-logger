@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Strictly read-only HTTP JSON API for Renogy Rover Boost 1-minute CSV telemetry.
 
+Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv.
+
 Serves the CSV written by rover_logger.py; it never talks to Bluetooth itself.
 
 Configuration (environment variables; optional config.env next to this script is
@@ -11,6 +13,7 @@ auto-loaded, real environment variables take precedence):
   ROVER_CSV_PATH   default: <ROVER_DATA_DIR>/rover-1min.csv
   ROVER_API_HOST   default 0.0.0.0
   ROVER_API_PORT   default 8582
+  BMS_CSV_PATH     default: <ROVER_DATA_DIR>/bms-1min.csv
 """
 
 from __future__ import annotations
@@ -110,6 +113,55 @@ def downsample(points: list[dict], max_points: int) -> list[dict]:
 class RoverHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+BMS_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("BMS_CSV_PATH") or os.path.join(_data_dir(), "bms-1min.csv")))
+
+
+def _num(v: str):
+    v = (v or "").strip()
+    if v == "":
+        return None
+    try:
+        f = float(v)
+        return int(f) if f.is_integer() and "." not in v else f
+    except ValueError:
+        return v
+
+
+def read_bms_latest() -> dict | None:
+    """Last row of bms-1min.csv (written by bms_logger.py); never touches Bluetooth."""
+    if not os.path.exists(BMS_CSV_PATH):
+        return None
+    last = None
+    with open(BMS_CSV_PATH, "r", encoding="utf-8", newline="") as f:
+        for raw in csv.DictReader(f):
+            if (raw.get("timestamp_et") or "").strip():
+                last = raw
+    if last is None:
+        return None
+    out: dict = {}
+    for k, v in last.items():
+        if k is None:
+            continue
+        if k in ("mod1_cells_v", "mod2_cells_v"):
+            out[k] = [float(x) for x in (v or "").split()] if v else []
+        elif k in ("timestamp_et", "direction", "status_hex", "status_flags", "summary_hex",
+                   "summary_raw", "modules_raw", "primary_raw", "mod1_id", "mod2_id",
+                   "mod1_temps_raw", "mod2_temps_raw"):
+            out[k] = v
+        else:
+            out[k] = _num(v)
+    try:
+        dt = datetime.strptime(out["timestamp_et"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ET)
+        out["timestamp_iso"] = dt.isoformat()
+        out["age_seconds"] = max(0, int((datetime.now(ET) - dt).total_seconds()))
+        out["stale"] = out["age_seconds"] > STALE_THRESHOLD_SECONDS
+    except (KeyError, ValueError):
+        pass
+    flags = out.get("status_flags") or ""
+    out["status_flags"] = [x.strip() for x in flags.split(";") if x.strip()]
+    return out
 
 
 class RoverHandler(BaseHTTPRequestHandler):
@@ -236,6 +288,36 @@ class RoverHandler(BaseHTTPRequestHandler):
             )
             self.end_headers()
             with open(CSV_PATH, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
+
+        if path == "/bms/latest":
+            latest = read_bms_latest()
+            if latest is None:
+                self._send_json(503, {"ok": False, "error": "no BMS readings yet"})
+                return
+            self._send_json(200, {"ok": True, **latest})
+            return
+
+        if path == "/bms/csv":
+            if not os.path.exists(BMS_CSV_PATH):
+                self._send_json(404, {"ok": False, "error": "csv not found"})
+                return
+            size = os.path.getsize(BMS_CSV_PATH)
+            self.send_response(200)
+            self._send_common_headers(
+                "text/csv; charset=utf-8",
+                {
+                    "Content-Disposition": 'attachment; filename="bms-1min.csv"',
+                    "Content-Length": str(size),
+                },
+            )
+            self.end_headers()
+            with open(BMS_CSV_PATH, "rb") as f:
                 while True:
                     chunk = f.read(65536)
                     if not chunk:

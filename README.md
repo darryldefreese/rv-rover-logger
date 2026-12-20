@@ -154,3 +154,15 @@ python3 -m unittest discover -s tests -v
 
 `config.env`, `*.csv` and `*.log` are gitignored so device addresses and
 logged data are never committed.
+
+## Lithionics BMS logger (added 2026-12-20)
+
+- `bms_logger.py`: strictly read-only 1-minute logger for the Lithionics NeverDie Li3 BMS
+  (`Li3-081925004`, default MAC `6C:B2:FD:B6:B8:70`, override with `BMS_BLE_MAC`). It only
+  connects, subscribes to passive notifications on `0xFFE1`, and parses the ASCII stream the
+  BMS sends on its own. It never writes to the BMS. Output: `bms-1min.csv`; log: `bms_logger.log`.
+- `bt_loggers.sh`: runs `rover_logger.py` and then `bms_logger.py` one after the other.
+- Cron (both share the Bluetooth lock):
+  `* * * * * /usr/bin/flock -n /tmp/rover-bt2-logger.lock /usr/bin/timeout 58 /home/robbie/bt2-read/bt_loggers.sh >> /home/robbie/bt2-read/logger.log 2>&1`
+- API additions (GET only): `/bms/latest`, `/bms/csv`.
+- `bms_probe_readonly.py`: one-off GATT discovery / reads / passive notification capture.
