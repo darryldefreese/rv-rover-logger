@@ -45,6 +45,13 @@ ALT_ON_SAMPLES = 2      # 5-15 A must hold for this many consecutive samples
 ALT_OFF_A = 1.0         # net charging at/below this counts as stopped
 ALT_OFF_SAMPLES = 2
 ALT_OFF_DISCHARGE_A = -0.5  # discharging at/below this: stopped immediately
+ALT_ON_ENGINE_A = 3.0   # with the engine running (Garmin RPM > 0), +3 A is enough
+# If both BMS and Garmin currents are fresh, use the BMS unless it missed the
+# current minute's row while Garmin has one, or its latest row is older than
+# Garmin's latest row by more than this (BMS samples missed, e.g. its BLE
+# link is busy with a phone app).
+BMS_LAG_S = 90
+RPM_SCALED_MIN = 50000  # Garmin raw RPM at/above this is rpm x 1000
 
 
 def now_et():
@@ -201,10 +208,19 @@ class Snap:
         return None if v is None else v >= 0.5
 
     @property
+    def engine_rpm(self):
+        """Engine RPM from Garmin (None if not available). Raw values are x1000."""
+        if not self.g or num(self.g.get("engine_rpm_available")) != 1:
+            return None
+        raw = num(self.g.get("engine_rpm"))
+        if raw is None:
+            return None
+        return raw / 1000.0 if raw >= RPM_SCALED_MIN else raw
+
+    @property
     def rpm_running(self):
-        if not self.g:
-            return False
-        return num(self.g.get("engine_rpm_available")) == 1 and (num(self.g.get("engine_rpm")) or 0) > 0
+        rpm = self.engine_rpm
+        return rpm is not None and rpm > 0
 
     def gnum(self, k):
         return num(self.g.get(k)) if self.g else None
@@ -238,11 +254,62 @@ class Snap:
         return None
 
     @property
-    def net_a(self):
-        """BMS current minus solar charging current (None if unknown)."""
-        if self.bms_a is None or self.solar_a is None:
+    def garmin_a(self):
+        """House battery current from Garmin (positive = charging)."""
+        if not self.g:
             return None
-        return self.bms_a - self.solar_a
+        for k in ("house_i_a", "house_a"):
+            v = num(self.g.get(k))
+            if v is not None:
+                return v
+        return None
+
+    @property
+    def charge(self):
+        """(current_a, source, row_timestamp) used for alternator detection.
+
+        BMS is primary while its latest row is fresh and roughly as recent as
+        Garmin's; otherwise Garmin house current is the automatic fallback.
+        """
+        b_ok = self.b is not None and self.bms_a is not None
+        g_ok = self.g is not None and self.garmin_a is not None
+        if b_ok and g_ok:
+            # The BMS normally writes its row (:17-:21) before this check runs
+            # (:21). If the BMS has no row for the current minute but Garmin
+            # does, the BMS missed this minute (e.g. phone app holding its BLE
+            # link), so use Garmin right away instead of a stale BMS value.
+            minute = self.now.replace(second=0, microsecond=0)
+            b_missed = self.b["_t"] < minute and self.g["_t"] >= minute
+            lag = (self.g["_t"] - self.b["_t"]).total_seconds()
+            if b_missed or lag > BMS_LAG_S:
+                return self.garmin_a, "Garmin", self.g["_t"]
+            return self.bms_a, "BMS", self.b["_t"]
+        if b_ok:
+            return self.bms_a, "BMS", self.b["_t"]
+        if g_ok:
+            return self.garmin_a, "Garmin", self.g["_t"]
+        return None, None, None
+
+    @property
+    def charge_a(self):
+        return self.charge[0]
+
+    @property
+    def charge_src(self):
+        return self.charge[1]
+
+    @property
+    def net_a(self):
+        """Battery charge current (BMS or Garmin fallback) minus solar charging current."""
+        c = self.charge_a
+        if c is None or self.solar_a is None:
+            return None
+        return c - self.solar_a
+
+    @property
+    def sample_ts(self):
+        t = self.charge[2]
+        return t.strftime(TS_FMT) if t else None
 
     @property
     def bms_ts(self):
@@ -270,7 +337,7 @@ def shore_online_msg(s, alt_was_on):
 
 
 def shore_offline_msg(s):
-    net = s.bms_a
+    net = s.charge_a
     return "\n".join([
         battery_line(s) + (", %s" % fmt(net, " A", 1, signed=True) if net is not None else ""),
         "AC load: %s, DC load: %s" % (fmt(absn(s.gnum("ac_load_w")), " W", 0), fmt(absn(s.gnum("dc_load_w")), " W", 0)),
@@ -284,24 +351,31 @@ def alt_online_msg(s):
     lines = [
         "Net non-solar charge: %s%s" % (fmt(net, " A", 1, signed=True),
                                         " (%s)" % fmt(w, " W", 0) if w is not None else ""),
-        "Battery total: %s, solar from Rover: %s" % (fmt(s.bms_a, " A", 1, signed=True),
+        "Battery total: %s, solar from Rover: %s" % (fmt(s.charge_a, " A", 1, signed=True),
                                                     fmt(s.solar_a, " A", 1)),
         battery_line(s),
+        "Current source: %s%s" % (s.charge_src or "n/a",
+                                  " (BMS unavailable)" if s.charge_src == "Garmin" and not s.b else ""),
     ]
     if s.rpm_running:
-        lines.append("Engine RPM: %s" % fmt(s.gnum("engine_rpm"), "", 0))
+        lines.append("Engine RPM: %s" % fmt(s.engine_rpm, "", 0))
     lines.append(s.stamp())
     return "\n".join(lines)
 
 
 def alt_offline_msg(s):
-    return "\n".join([
+    lines = [
         "Net non-solar: %s (battery %s, solar %s)" % (fmt(s.net_a, " A", 1, signed=True),
-                                                    fmt(s.bms_a, " A", 1, signed=True),
+                                                    fmt(s.charge_a, " A", 1, signed=True),
                                                     fmt(s.solar_a, " A", 1)),
         battery_line(s),
-        s.stamp(),
-    ])
+        "Current source: %s%s" % (s.charge_src or "n/a",
+                                  " (BMS unavailable)" if s.charge_src == "Garmin" and not s.b else ""),
+    ]
+    if s.rpm_running:
+        lines.append("Engine RPM: %s" % fmt(s.engine_rpm, "", 0))
+    lines.append(s.stamp())
+    return "\n".join(lines)
 
 
 def evaluate(cfg, dry=False):
@@ -315,7 +389,8 @@ def evaluate(cfg, dry=False):
             return 0
         alt_on = False
         net = s.net_a
-        if shore is False and net is not None and (net >= ALT_ON_BIG_A or (net >= ALT_ON_A and s.bms_a >= ALT_ON_A)):
+        if shore is False and net is not None and (
+                net >= ALT_ON_BIG_A or net >= ALT_ON_A or (s.rpm_running and net >= ALT_ON_ENGINE_A)):
             alt_on = True
         st = {
             "shore_online": shore,
@@ -323,6 +398,7 @@ def evaluate(cfg, dry=False):
             "alt_on_count": 0,
             "alt_off_count": 0,
             "last_bms_ts": s.bms_ts,
+            "last_sample_ts": s.sample_ts,
             "seeded_et": s.now.strftime(TS_FMT),
             "updated_et": s.now.strftime(TS_FMT),
         }
@@ -343,7 +419,10 @@ def evaluate(cfg, dry=False):
         st["shore_online"] = shore
 
     # ---- Alternator / aux charging (non-shore, non-solar) ----
-    new_bms = s.bms_ts is not None and s.bms_ts != st.get("last_bms_ts")
+    # A new sample = a new row from whichever current source is in use
+    # (BMS normally, Garmin house current when the BMS logger misses rows).
+    last_sample = st.get("last_sample_ts", st.get("last_bms_ts"))
+    new_sample = s.sample_ts is not None and s.sample_ts != last_sample
     net = s.net_a
     alt_on = bool(st.get("alternator_online"))
     if shore is True:
@@ -353,14 +432,15 @@ def evaluate(cfg, dry=False):
         st["alternator_online"] = False
         st["alt_on_count"] = 0
         st["alt_off_count"] = 0
-    elif shore is False and new_bms and net is not None:
+    elif shore is False and new_sample and net is not None:
         if not alt_on:
-            charging = net >= ALT_ON_A or (s.rpm_running and net > ALT_OFF_A)
+            charging = net >= ALT_ON_A or (s.rpm_running and net >= ALT_ON_ENGINE_A)
             if charging:
                 st["alt_on_count"] = int(st.get("alt_on_count", 0)) + 1
             else:
                 st["alt_on_count"] = 0
-            if charging and (net >= ALT_ON_BIG_A or st["alt_on_count"] >= ALT_ON_SAMPLES):
+            if charging and (net >= ALT_ON_BIG_A or (s.rpm_running and net >= ALT_ON_ENGINE_A)
+                             or st["alt_on_count"] >= ALT_ON_SAMPLES):
                 st["alternator_online"] = True
                 st["alt_on_count"] = 0
                 alerts.append(("Alternator / Aux Charging Online", alt_online_msg(s), "car", None))
@@ -377,7 +457,9 @@ def evaluate(cfg, dry=False):
                 st["alternator_online"] = False
                 st["alt_off_count"] = 0
                 alerts.append(("Alternator / Aux Charging Offline", alt_offline_msg(s), "car,warning", None))
-    if new_bms:
+    if new_sample:
+        st["last_sample_ts"] = s.sample_ts
+    if s.bms_ts is not None:
         st["last_bms_ts"] = s.bms_ts
 
     ok_all = True
@@ -389,14 +471,18 @@ def evaluate(cfg, dry=False):
         "shore": shore,
         "net_a": None if net is None else round(net, 2),
         "bms_a": s.bms_a,
+        "garmin_a": s.garmin_a,
+        "charge_src": s.charge_src,
+        "engine_rpm": s.engine_rpm,
         "solar_a": s.solar_a,
         "fresh": {"garmin": bool(s.g), "bms": bool(s.b), "rover": bool(s.r)},
     }
     if not dry:
         save_state(st)
     if not alerts:
-        log("ok: shore=%s alternator=%s net_a=%s fresh g/b/r=%s/%s/%s" % (
-            shore, st.get("alternator_online"), fmt(net, signed=True),
+        log("ok: shore=%s alternator=%s net_a=%s src=%s rpm=%s fresh g/b/r=%s/%s/%s" % (
+            shore, st.get("alternator_online"), fmt(net, signed=True), s.charge_src or "none",
+            fmt(s.engine_rpm, "", 0),
             int(bool(s.g)), int(bool(s.b)), int(bool(s.r))))
     return 0 if ok_all else 1
 
@@ -414,7 +500,8 @@ def test(cfg):
         shore_txt = "Shore: offline"
     body = "\n".join([
         shore_txt,
-        battery_line(s) + (", %s" % fmt(s.bms_a, " A", 1, signed=True) if s.bms_a is not None else ""),
+        battery_line(s) + (", %s (%s)" % (fmt(s.charge_a, " A", 1, signed=True), s.charge_src)
+                           if s.charge_a is not None else ""),
         "Alerts on: Shore Power Online/Offline, Alternator/Aux Charging Online/Offline (solar excluded).",
         "Tap to open the RV Power Logger dashboard.",
         s.stamp(),
