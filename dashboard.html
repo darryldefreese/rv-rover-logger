@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light"><title>RV Power Logger</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#eef1f5;color:#1b2430}
+header{background:#1f4e79;color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header h1{font-size:17px;margin:0}header small{opacity:.85;font-size:12px}
+main{max-width:1180px;margin:0 auto;padding:8px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.k{background:#fff;border-radius:10px;padding:8px 10px;box-shadow:0 1px 2px rgba(0,0,0,.08);min-width:0}
+.k h2{font-size:12px;margin:0 0 3px;color:#5a6573;font-weight:600;text-transform:uppercase;letter-spacing:.03em;display:flex;justify-content:space-between}
+.k .big{font-size:22px;font-weight:700;line-height:1.1}.k .sub{font-size:12px;color:#444;margin-top:2px}
+.k .age{font-weight:400;text-transform:none;letter-spacing:0}.stale{color:#c0392b}
+.pill{display:inline-block;padding:0 6px;border-radius:8px;font-size:12px;font-weight:600;color:#fff}
+.muted{color:#8a94a6}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.seg{display:inline-flex;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg button,.btn{border:0;background:#fff;padding:7px 11px;font:inherit;cursor:pointer;color:#1f4e79}
+.seg button+button{border-left:1px solid #e3e7ee}.seg button.on{background:#1f4e79;color:#fff}
+.btn{border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.08)}.btn.on{background:#2a9d8f;color:#fff}
+.tabs{display:flex;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:4px 0 8px;padding-bottom:2px}
+.tabs button{flex:0 0 auto;border:0;background:#fff;padding:8px 12px;border-radius:8px;font:inherit;color:#1f4e79;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.08);white-space:nowrap}
+.tabs button.on{background:#1f4e79;color:#fff}
+.card{background:#fff;border-radius:10px;padding:8px 10px;box-shadow:0 1px 2px rgba(0,0,0,.08);margin-bottom:8px}
+.card h3{margin:2px 0 4px;font-size:15px;color:#1f4e79}
+canvas{display:block;width:100%;touch-action:pan-y}
+.togs{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;margin:4px 0}.togs label{cursor:pointer;white-space:nowrap}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:3px;border-radius:2px}
+.leg{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12px;color:#444;margin-top:4px}
+.leg i{display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:3px;border-radius:2px;border:1px solid rgba(0,0,0,.08)}
+#tip{position:fixed;pointer-events:none;background:rgba(27,36,48,.94);color:#fff;font-size:12px;padding:6px 8px;border-radius:6px;display:none;z-index:9;max-width:260px;line-height:1.4}
+#tip b{color:#ffd27a}
+ul.ev{list-style:none;margin:0;padding:0;font-size:13px;max-height:340px;overflow:auto}
+ul.ev li{padding:4px 0;border-top:1px solid #eef1f5;display:flex;gap:8px}ul.ev li:first-child{border-top:0}
+ul.ev time{flex:0 0 128px;color:#5a6573;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.tw{overflow:auto;max-height:70vh;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:3px 7px;border-bottom:1px solid #eef1f5;text-align:right}th{position:sticky;top:0;background:#f4f7fb;color:#1f4e79;z-index:1}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:#fff}th:first-child{background:#f4f7fb;z-index:2}
+.dl a{display:inline-block;margin:3px 8px 3px 0;color:#1f6fd1}
+.err{color:#c0392b;font-size:13px}
+@media (max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.k .big{font-size:20px}ul.ev time{flex-basis:auto}}
+</style></head><body>
+<header><h1>RV Power Logger</h1><small id="upd">loading…</small></header>
+<main>
+<div class="kpis">
+ <div class="k"><h2>Solar · Rover <span class="age" id="ra"></span></h2><div class="big" id="rv">–</div><div class="sub" id="rs"></div></div>
+ <div class="k"><h2>House Battery · BMS <span class="age" id="ba"></span></h2><div class="big" id="bv">–</div><div class="sub" id="bs"></div></div>
+ <div class="k"><h2>Shore &amp; Coach · Garmin <span class="age" id="ga"></span></h2><div class="big" id="gv">–</div><div class="sub" id="gs"></div></div>
+ <div class="k"><h2>Alternator</h2><div class="big muted" style="font-size:16px">Zeus: Not connected yet</div><div class="sub muted" id="zs"></div></div>
+</div>
+<div class="bar">
+ <div class="seg" id="rng"><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="48" class="on">48h</button><button data-h="168">7d</button><button data-h="all">All</button></div>
+ <button class="btn" id="ref">Refresh</button><button class="btn" id="auto">Auto (60s)</button><span class="err" id="err"></span>
+</div>
+<div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="raw">Raw Data</button></div>
+<section id="v-solar">
+ <div class="card"><h3>Solar PV voltage &amp; power events</h3>
+  <div class="togs" id="tog1"><label><input type="checkbox" data-o="pvw"> <i class="sw" style="background:#e07b00"></i>PV power (W)</label><label><input type="checkbox" data-o="bv" checked> <i class="sw" style="background:#7b4fc9"></i>Battery V</label><label><input type="checkbox" data-o="sub" checked> Power strip (battery W, shore W)</label></div>
+  <canvas id="c1"></canvas>
+  <div class="leg"><span><i style="background:#dfe3ec"></i>Night</span><span><i style="background:#ece6f7"></i>Twilight</span><span><i style="background:#fff6e0"></i>Daylight</span><span><i style="background:#9aa3ad"></i>Not Charging</span><span><i style="background:#2a9d8f"></i>MPPT</span><span><i style="background:#f0a020"></i>Boost</span><span><i style="background:#5b8def"></i>Float</span><span><i style="background:rgba(46,160,67,.22);border:1px solid #2ea043"></i>Shore on</span><span><i class="sw" style="background:#1f6fd1;height:3px"></i>PV V</span></div>
+ </div>
+ <div class="card"><h3>Detected power events</h3><ul class="ev" id="evl"></ul></div>
+</section>
+<section id="v-batt" hidden><div class="card"><h3>Battery &amp; BMS</h3><canvas id="c2"></canvas><div class="leg"><span><i class="sw" style="background:#2a9d8f"></i>SOC %</span><span><i class="sw" style="background:#7b4fc9"></i>Pack V</span><span><i class="sw" style="background:#d1495b"></i>Net battery W (+ charging)</span><span><i class="sw" style="background:#e07b00"></i>Cell spread mV</span><span class="muted">Garbled cell reads (outside 2.0–4.5 V) are filtered out.</span></div></div></section>
+<section id="v-shore" hidden><div class="card"><h3>Shore &amp; AC/DC power (Garmin)</h3><canvas id="c3"></canvas><div class="leg"><span><i class="sw" style="background:#2ea043"></i>Shore W (ATS)</span><span><i class="sw" style="background:#1f6fd1"></i>Charger AC input W</span><span><i class="sw" style="background:#e07b00"></i>AC load / inverter W</span><span><i class="sw" style="background:#7b4fc9"></i>DC load W</span><span><i class="sw" style="background:#d1495b"></i>House battery W (Garmin)</span><span id="gl" class="muted"></span></div></div></section>
+<section id="v-quad" hidden><div class="card"><h3>4-panel overview</h3><canvas id="c4"></canvas><div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>PV V</span><span><i class="sw" style="background:#e07b00"></i>PV W</span><span><i class="sw" style="background:#7b4fc9"></i>Battery V</span><span><i class="sw" style="background:#2a9d8f"></i>SOC</span><span><i class="sw" style="background:#2ea043"></i>Shore/charger W</span><span><i class="sw" style="background:#d1495b"></i>Battery W</span><span><i class="sw" style="background:#e07b00"></i>AC load W</span><span><i class="sw" style="background:#e07b00"></i>Cell spread mV</span></div></div></section>
+<section id="v-raw" hidden><div class="card"><h3>Raw data</h3>
+ <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button></div>
+ <div class="seg" id="rlim"><button data-n="50">50</button><button data-n="100" class="on">100</button><button data-n="250">250</button></div><span class="muted" id="rinfo"></span></div>
+ <div class="dl">Download CSV: <a href="/rover/csv">rover-1min.csv</a><a href="/bms/csv">bms-1min.csv</a><a href="/garmin/csv">garmin-1min.csv</a> · JSON: <a href="/api/dashboard?hours=48">/api/dashboard</a> · <a href="/rover/latest">/rover/latest</a> · <a href="/bms/latest">/bms/latest</a> · <a href="/garmin/latest">/garmin/latest</a></div>
+ <div class="tw"><table id="rt"><thead></thead><tbody></tbody></table></div></div></section>
+</main><div id="tip"></div>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var D=null,hours='48',tab='solar',timer=null,opts={pvw:false,bv:true,sub:true};
+var SKY={night:'#dfe3ec',twi:'#ece6f7',day:'#fff6e0'};
+var MODE={'Not Charging':'#9aa3ad','MPPT':'#2a9d8f','Boost':'#f0a020','Float':'#5b8def','Equalize':'#c77dff'};
+var EV={shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
+var F=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'});
+var FD=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'});
+var FH=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric'});
+var FM=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',minute:'2-digit'});
+var FT=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function ts(off){return (D.t0+off)*1000}
+function n(v,d){return v==null?'–':Number(v).toLocaleString('en-US',{minimumFractionDigits:d||0,maximumFractionDigits:d||0})}
+function sgn(v,d){return v==null?'–':(v>0?'+':'')+n(v,d)}
+function age(s){if(s==null)return '';return s<90?s+'s ago':Math.round(s/60)+'m ago'}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+
+function kpis(){
+ var L=D.live||{},r=L.rover,b=L.bms,g=L.garmin;
+ if(r){$('rv').innerHTML=n(r.pv_v,1)+' V <span style="font-size:14px;font-weight:600">· '+n(r.pv_w)+' W</span>';
+  $('rs').innerHTML='<span class="pill" style="background:'+(MODE[r.mode]||'#888')+'">'+esc(r.mode)+'</span> batt '+n(r.battery_v,1)+' V';
+  $('ra').textContent=age(r.age_s);$('ra').className='age'+(r.age_s>300?' stale':'')}
+ if(b){$('bv').innerHTML=n(b.soc)+'% <span style="font-size:14px;font-weight:600">· '+n(b.pack_v,1)+' V</span>';
+  var ok=b.status==='000100';
+  $('bs').innerHTML=sgn(b.a,1)+' A · '+sgn(b.w)+' W · spread '+n(b.spread_mv)+' mV<br><span class="pill" style="background:'+(ok?'#2a9d8f':'#c0392b')+'">'+esc(b.status||'?')+(ok?' OK':'')+'</span> '+(b.w>50?'charging':b.w<-50?'discharging':'idle');
+  $('ba').textContent=age(b.age_s);$('ba').className='age'+(b.age_s>300?' stale':'')}
+ if(g){var on=g.shore==1;$('gv').innerHTML='<span style="color:'+(on?'#2ea043':'#8a94a6')+'">'+(on?'Shore ON':'Shore off')+'</span> <span style="font-size:14px;font-weight:600">'+n(g.shore_w)+' W</span>';
+  $('gs').innerHTML='Charger in '+n(g.ac_in_w)+' W · AC load '+n(g.ac_load_w)+' W<br>DC load '+n(g.dc_load_w==null?null:Math.abs(g.dc_load_w))+' W · limit '+n(g.limit_a)+' A';
+  $('ga').textContent=age(g.age_s);$('ga').className='age'+(g.age_s>300?' stale':'')}
+ $('zs').textContent=g&&D.garmin?'Garmin engine RPM: '+(D.garmin.engine_rpm&&D.garmin.engine_rpm[D.garmin.engine_rpm.length-1]!=null?D.garmin.engine_rpm[D.garmin.engine_rpm.length-1]:'n/a'):'';
+ $('upd').textContent='Updated '+FT.format(Date.now())+' ET';
+}
+function events(){
+ var u=$('evl'),e=(D.events||[]).slice().reverse();
+ if(!e.length){u.innerHTML='<li class="muted">No events in this window.</li>';return}
+ u.innerHTML=e.map(function(x){return '<li><time>'+esc(x.label.replace(/, (\d)/,', $1'))+'</time><span><i class="dot" style="background:'+(EV[x.kind]||'#888')+'"></i>'+esc(x.text)+'</span></li>'}).join('');
+}
+
+// ---------- chart engine ----------
+function niceStep(range,target){var raw=range/target,p=Math.pow(10,Math.floor(Math.log10(raw||1))),f=raw/p;return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p}
+function axis(vals,zero,dflt){
+ var lo=Infinity,hi=-Infinity;vals.forEach(function(a){if(!a||a.hide)return;for(var i=0;i<a.length;i++){var v=a[i];if(v==null)continue;if(v<lo)lo=v;if(v>hi)hi=v}});
+ if(lo===Infinity){lo=dflt[0];hi=dflt[1]}
+ if(zero){lo=Math.min(lo,0);hi=Math.max(hi,0)}
+ if(hi-lo<1e-9){hi+=1;lo-=1}
+ var pad=(hi-lo)*0.08;if(!zero||lo<0)lo-=pad;hi+=pad;
+ if(zero&&lo>=-pad)lo=0;
+ var st=niceStep(hi-lo,4);lo=Math.floor(lo/st)*st;hi=Math.ceil(hi/st)*st;
+ return {lo:lo,hi:hi,st:st}}
+function prep(cv){var w=cv.clientWidth,dpr=window.devicePixelRatio||1;cv.width=Math.round(w*dpr);cv.height=Math.round(cv._h*dpr);var c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,cv._h);c.font='11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';return {c:c,w:w}}
+
+function draw(cv,panels,opt){
+ opt=opt||{};var P=prep(cv),c=P.c,W=P.w,mob=W<560;
+ var L=mob?38:50,R=opt.right? (mob?38:50):8,top=4;
+ var span=D.t1-D.t0,X=function(o){return L+(o/span)*(W-L-R)};
+ var TH=15,y=top;cv._geo={L:L,R:R,W:W,panels:[]};
+ if(opt.modes&&D.modes){var mh=16;c.fillStyle='#444';c.textAlign='right';c.textBaseline='middle';if(!mob)c.fillText('Rover mode',L-4,y+mh/2);
+  D.modes.forEach(function(s){var x0=X(Math.max(s[0],0)),x1=X(Math.min(s[1],span));if(s[2]==null){c.fillStyle='#fff';c.fillRect(x0,y,x1-x0,mh);return}
+   c.fillStyle=MODE[s[2]]||'#ccc';c.fillRect(x0,y,x1-x0,mh);
+   if(x1-x0>c.measureText(s[2]).width+8){c.fillStyle=s[2]==='Boost'?'#3a2a00':'#fff';c.textAlign='center';c.font='bold 10.5px -apple-system,sans-serif';c.fillText(s[2],(x0+x1)/2,y+mh/2);c.font='11px -apple-system,sans-serif'}});
+  y+=mh+2}
+ panels.forEach(function(p,pi){
+  if(p.title)y+=TH;
+  var h=p.h,yb=y+h;p.y0=y;p.y1=yb;
+  // sky
+  (D.sky||[]).forEach(function(s){c.fillStyle=SKY[s[2]]||'#fff';c.fillRect(X(s[0]),y,X(s[1])-X(s[0]),h)});
+  // shore on band
+  (D.shore||[]).forEach(function(s){if(s[2]===1){c.fillStyle='rgba(46,160,67,.16)';var a=X(Math.max(s[0],0)),b=X(Math.min(s[1],span));c.fillRect(a,y,b-a,h);c.fillStyle='rgba(46,160,67,.8)';c.fillRect(a,y,b-a,2)}});
+  var A=axis(p.left.map(function(s){return s.hide||!s.src?null:s.src[s.k]}),p.zero,p.dflt||[0,1]);
+  var Y=function(v){return yb-(v-A.lo)/(A.hi-A.lo)*h};
+  var B=null,Y2=null;
+  if(p.right&&p.right.length){B=axis(p.right.map(function(s){return s.hide||!s.src?null:s.src[s.k]}),p.zero2,p.dflt2||[0,1]);Y2=function(v){return yb-(v-B.lo)/(B.hi-B.lo)*h}}
+  // grid + y labels
+  c.textBaseline='middle';
+  for(var v=A.lo;v<=A.hi+1e-9;v+=A.st){var yy=Y(v);c.strokeStyle='rgba(120,130,145,.35)';c.lineWidth=.6;c.beginPath();c.moveTo(L,yy);c.lineTo(W-R,yy);c.stroke();
+   c.fillStyle=p.lc||'#444';c.textAlign='right';c.fillText(n(v,A.st<1?1:0),L-4,yy)}
+  if(B){for(var v2=B.lo;v2<=B.hi+1e-9;v2+=B.st){c.fillStyle=p.rc||'#444';c.textAlign='left';c.fillText(n(v2,B.st<1?1:0),W-R+4,Y2(v2))}}
+  // midnight lines
+  timeTicks(span).forEach(function(t){if(t.mid){c.strokeStyle='#666';c.lineWidth=.9;c.beginPath();c.moveTo(X(t.o),y);c.lineTo(X(t.o),yb);c.stroke()}});
+  // shore markers
+  if(p.shoreMarks){(D.events||[]).forEach(function(e){if(e.kind!=='shore_on'&&e.kind!=='shore_off')return;var x=X(e.t);c.save();c.setLineDash([4,3]);c.strokeStyle=EV[e.kind];c.lineWidth=1.2;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
+    var lab=e.kind==='shore_on'?'Shore ON':'Shore OFF';c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
+    c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,y+4,tw,15);c.strokeStyle=EV[e.kind];c.strokeRect(lx,y+4,tw,15);c.fillStyle=EV[e.kind];c.textAlign='left';c.fillText(lab,lx+4,y+12);c.font='11px -apple-system,sans-serif'})}
+  function line(s,src,Yf){if(!src||!src.t)return;var t=src.t,a=src[s.k],st=false;c.strokeStyle=s.col;c.lineWidth=s.w||1.6;if(s.dash)c.setLineDash(s.dash);c.beginPath();
+   for(var i=0;i<t.length;i++){var val=a[i];if(val==null||(i>0&&t[i]-t[i-1]>Math.max(180,(D.downsampled?(D.t1-D.t0)/150:0)))){st=false;if(val==null)continue}
+    var x=X(t[i]),yy=Yf(val);if(!st){c.moveTo(x,yy);st=true}else c.lineTo(x,yy)}
+   c.stroke();c.setLineDash([])}
+  p.left.forEach(function(s){if(!s.hide)line(s,s.src,Y)});
+  if(B)p.right.forEach(function(s){if(!s.hide)line(s,s.src,Y2)});
+  // panel title
+  if(p.title){c.font='bold 11.5px -apple-system,sans-serif';c.textAlign='left';c.textBaseline='top';var tw2=c.measureText(p.title).width;c.fillStyle='#1f4e79';c.fillText(p.title,L,y-TH+2);c.font='11px -apple-system,sans-serif'}
+  c.strokeStyle='#aab2bf';c.lineWidth=.8;c.strokeRect(L,y,W-L-R,h);
+  cv._geo.panels.push({y0:y,y1:yb,p:p});
+  y=yb+(p.gap==null?6:p.gap)});
+ // x axis labels
+ var tk=timeTicks(span);c.textBaseline='top';
+ tk.forEach(function(t){var x=X(t.o);c.strokeStyle='#99a';c.beginPath();c.moveTo(x,y-6);c.lineTo(x,y-2);c.stroke();
+  c.fillStyle=t.mid?'#1b2430':'#444';c.textAlign='center';if(x<L+18)c.textAlign='left';if(x>W-R-18)c.textAlign='right';
+  c.font=(t.mid?'bold ':'')+'11px -apple-system,sans-serif';c.fillText(t.lab,x,y)});
+ cv._geo.bottom=y;
+ if(cv._cx!=null){var cx=X(cv._cx);c.strokeStyle='rgba(27,36,48,.7)';c.lineWidth=1;c.beginPath();c.moveTo(cx,top);c.lineTo(cx,cv._geo.bottom-6);c.stroke()}
+}
+function timeTicks(span){
+ var out=[],hrs=span/3600,step=hrs<=13?1:hrs<=26?3:hrs<=50?3:hrs<=170?12:24;
+ if(step===3&&window.innerWidth<560&&hrs>26)step=6;
+ var d=new Date(D.t0*1000);
+ // iterate hour by hour in ET using labels
+ var o=0,start=Math.ceil(D.t0/3600)*3600;
+ for(var t=start;t<=D.t1;t+=3600){var ms=t*1000,mi=+FM.format(ms);if(mi!==0)continue;
+  var hh=FH.format(ms),isMid=/^12\s?AM$/i.test(hh);var h24=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hour12:false}).format(ms)%24;
+  if(!isMid&&h24%step!==0)continue;
+  out.push({o:t-D.t0,mid:isMid,lab:isMid?FD.format(ms).replace(/^\w+, /,''):hh.replace(' ','')})}
+ return out}
+function near(src,k,o){if(!src)return null;var t=src.t,lo=0,hi=t.length-1;if(!t.length)return null;while(lo<hi){var m=(lo+hi)>>1;if(t[m]<o)lo=m+1;else hi=m}
+ var b=lo;if(lo>0&&Math.abs(t[lo-1]-o)<Math.abs(t[lo]-o))b=lo-1;if(Math.abs(t[b]-o)>150)return null;return src[k][b]}
+
+// ---------- views ----------
+function solar(){
+ var cv=$('c1'),mob=cv.clientWidth<560,H=mob?250:330,r=D.rover||{},b=D.bms||{},g=D.garmin||{};
+ var panels=[{h:H,left:[{src:r,k:'pv_v',col:'#1f6fd1',w:2.2},{src:b,k:'pack_v',col:'#7b4fc9',w:1.3,dash:[5,3],hide:!opts.bv}],
+   right:opts.pvw?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:null,shoreMarks:true,zero:true,dflt:[0,30],lc:'#1f6fd1',rc:'#e07b00',gap:opts.sub?8:0}];
+ if(opts.bv&&!opts.pvw){/* battery V shares left axis? no: pack ~53V */}
+ if(opts.sub)panels.push({h:mob?110:140,title:'Power (W): battery net · shore',left:[{src:b,k:'power_w',col:'#d1495b',w:1.6},{src:g,k:'ac_input_w',col:'#2ea043',w:1.6}].concat(opts.pvw&&opts.bv?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:[]),zero:true,lc:'#555'});
+ cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
+ // battery V needs its own scaling if overlaid: rescale pack to fit? Instead plot pack V on right axis unless PV W shown
+ if(opts.bv){panels[0].left[1].hide=true;panels[0].right=(panels[0].right||[]).concat([{src:b,k:'pack_v',col:'#7b4fc9',w:1.3,dash:[5,3]}]);panels[0].rc='#7b4fc9';if(opts.pvw){panels[0].right[0].hide=true}}
+ cv._panels=panels;draw(cv,panels,{modes:true,right:!!panels[0].right});
+}
+function batt(){
+ var cv=$('c2'),mob=cv.clientWidth<560,b=D.bms||{},hh=mob?120:150;
+ var sp={t:b.t,v:(b.cell_max_v||[]).map(function(x,i){return x==null||b.cell_min_v[i]==null?null:Math.round((x-b.cell_min_v[i])*1000)})};
+ var panels=[{h:hh,title:'BMS SOC (%) & pack voltage (V, right)',left:[{src:b,k:'soc_pct',col:'#2a9d8f',w:2}],right:[{src:b,k:'pack_v',col:'#7b4fc9',w:1.5}],lc:'#2a9d8f',rc:'#7b4fc9'},
+  {h:hh,title:'Net battery power (W, + charging)',left:[{src:b,k:'power_w',col:'#d1495b',w:1.6}],zero:true,shoreMarks:true},
+  {h:hh,title:'Cell spread (mV) · min/max cell V (right)',left:[{src:sp,k:'v',col:'#e07b00',w:1.6}],right:[{src:b,k:'cell_min_v',col:'#5b8def',w:1.2},{src:b,k:'cell_max_v',col:'#1f4e79',w:1.2}],zero:true,lc:'#e07b00',gap:0}];
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:false,right:true});
+}
+function shore(){
+ var cv=$('c3'),mob=cv.clientWidth<560,g=D.garmin||{},hh=mob?130:160;
+ var dl={t:g.t,v:(g.dc_load_w||[]).map(function(x){return x==null?null:Math.abs(x)})};
+ var panels=[{h:hh,title:'Shore power (W) & charger AC input (W)',left:[{src:g,k:'shore_w',col:'#2ea043',w:1.8},{src:g,k:'ac_input_w',col:'#1f6fd1',w:1.4,dash:[5,3]}],zero:true,shoreMarks:true},
+  {h:hh,title:'AC load (W), DC load (W), house battery power (W, Garmin)',left:[{src:g,k:'ac_load_w',col:'#e07b00',w:1.6},{src:dl,k:'v',col:'#7b4fc9',w:1.4},{src:g,k:'house_power_w',col:'#d1495b',w:1.4}],zero:true,gap:0}];
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{});
+ var lim=g.shore_limit_a?(g.shore_limit_a.filter(function(x){return x!=null}).pop()):null;$('gl').textContent=(D.coverage&&D.coverage.garmin?'Garmin log starts '+D.coverage.garmin[0]+' ET':'No Garmin data')+(lim!=null?' · shore limit '+lim+' A':'');
+}
+function quad(){
+ var cv=$('c4'),mob=cv.clientWidth<560,r=D.rover||{},b=D.bms||{},g=D.garmin||{},hh=mob?105:135;
+ var sp={t:b.t,v:(b.cell_max_v||[]).map(function(x,i){return x==null||b.cell_min_v[i]==null?null:Math.round((x-b.cell_min_v[i])*1000)})};
+ var panels=[{h:hh,title:'Solar: PV V (left) · PV W (right)',left:[{src:r,k:'pv_v',col:'#1f6fd1',w:2}],right:[{src:r,k:'pv_w',col:'#e07b00',w:1.3}],zero:true,shoreMarks:true,lc:'#1f6fd1',rc:'#e07b00'},
+  {h:hh,title:'Battery: pack V (left) · SOC % (right)',left:[{src:b,k:'pack_v',col:'#7b4fc9',w:1.6}],right:[{src:b,k:'soc_pct',col:'#2a9d8f',w:1.4}],lc:'#7b4fc9',rc:'#2a9d8f'},
+  {h:hh,title:'Power flow W: charger in · battery net · AC load',left:[{src:g,k:'ac_input_w',col:'#2ea043',w:1.6},{src:b,k:'power_w',col:'#d1495b',w:1.4},{src:g,k:'ac_load_w',col:'#e07b00',w:1.2}],zero:true},
+  {h:hh,title:'Cell spread mV',left:[{src:sp,k:'v',col:'#e07b00',w:1.5}],zero:true,gap:0}];
+ cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:true,right:true});
+}
+var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad]};
+function render(){if(!D)return;kpis();events();if(views[tab])views[tab][1]()}
+
+// crosshair
+var tip=$('tip');
+function bind(cv){
+ function mv(e){if(!D||!cv._geo)return;var rc=cv.getBoundingClientRect(),pt=e.touches?e.touches[0]:e,px=pt.clientX-rc.left,G=cv._geo;
+  if(px<G.L||px>G.W-G.R){lv();return}
+  var o=Math.round((px-G.L)/(G.W-G.L-G.R)*(D.t1-D.t0));cv._cx=o;views[tab][1]();
+  var r=D.rover,b=D.bms,g=D.garmin,h='<b>'+FT.format(ts(o))+' ET</b>';
+  function row(l,v){h+='<br>'+l+': '+v}
+  if(r){row('PV',n(near(r,'pv_v',o),1)+' V · '+n(near(r,'pv_w',o))+' W');var sc=near(r,'state_code',o);if(sc!=null)row('Rover mode',{0:'Not Charging',2:'MPPT',4:'Boost',5:'Float'}[sc]||sc)}
+  if(b){row('Battery',n(near(b,'pack_v',o),2)+' V · '+n(near(b,'soc_pct',o))+'% · '+sgn(near(b,'power_w',o))+' W');var a=near(b,'cell_min_v',o),z=near(b,'cell_max_v',o);if(a!=null&&z!=null)row('Cell spread',Math.round((z-a)*1000)+' mV')}
+  if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
+  tip.innerHTML=h;tip.style.display='block';
+  var tx=pt.clientX+14,ty=pt.clientY+14;if(tx+tip.offsetWidth>innerWidth-4)tx=pt.clientX-tip.offsetWidth-10;if(ty+tip.offsetHeight>innerHeight-4)ty=pt.clientY-tip.offsetHeight-10;
+  tip.style.left=Math.max(2,tx)+'px';tip.style.top=Math.max(2,ty)+'px';if(e.touches)e.preventDefault()}
+ function lv(){tip.style.display='none';if(cv._cx!=null){cv._cx=null;views[tab][1]()}}
+ cv.addEventListener('mousemove',mv);cv.addEventListener('mouseleave',lv);
+ cv.addEventListener('touchstart',mv,{passive:false});cv.addEventListener('touchmove',mv,{passive:false});cv.addEventListener('touchend',lv)}
+['c1','c2','c3','c4'].forEach(function(id){bind($(id))});
+
+// ---------- raw ----------
+var rsrc='rover',rlim=100;
+function raw(){
+ $('rinfo').textContent='loading…';
+ fetch('/api/raw?source='+rsrc+'&limit='+rlim).then(function(r){return r.json()}).then(function(j){
+  var t=$('rt');t.tHead.innerHTML='<tr>'+j.columns.map(function(c){return '<th>'+esc(c)+'</th>'}).join('')+'</tr>';
+  t.tBodies[0].innerHTML=j.rows.map(function(r){return '<tr>'+r.map(function(v){return '<td>'+esc(v==null?'':v)+'</td>'}).join('')+'</tr>'}).join('');
+  $('rinfo').textContent=j.rows.length+' newest rows · '+j.total.toLocaleString()+' total'}).catch(function(e){$('rinfo').textContent='failed to load'})}
+
+function load(){
+ $('err').textContent='';
+ return fetch('/api/dashboard?hours='+hours).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){D=j;render()}).catch(function(e){$('err').textContent='Load failed: '+e.message})}
+
+$('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});load()};
+$('tabs').onclick=function(e){var b=e.target.closest('button');if(!b)return;tab=b.dataset.t;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});
+ ['solar','batt','shore','quad','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else render()};
+$('tog1').onchange=function(e){opts[e.target.dataset.o]=e.target.checked;render()};
+$('ref').onclick=function(){load();if(tab==='raw')raw()};
+$('auto').onclick=function(){if(timer){clearInterval(timer);timer=null;this.classList.remove('on')}else{timer=setInterval(function(){load();if(tab==='raw')raw()},60000);this.classList.add('on')}};
+$('rsrc').onclick=function(e){var b=e.target.closest('button');if(!b)return;rsrc=b.dataset.s;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});raw()};
+$('rlim').onclick=function(e){var b=e.target.closest('button');if(!b)return;rlim=+b.dataset.n;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});raw()};
+var rsz;window.addEventListener('resize',function(){clearTimeout(rsz);rsz=setTimeout(render,120)});
+var hq=new URLSearchParams(location.hash.slice(1));if(hq.get('h')){hours=hq.get('h');[].forEach.call($('rng').children,function(x){x.classList.toggle('on',x.dataset.h===hours)})}
+var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
+load();
+})();
+</script></body></html>

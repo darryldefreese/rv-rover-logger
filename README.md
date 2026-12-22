@@ -185,3 +185,24 @@ logged data are never committed.
   (logged as reported; with the engine off they hold implausible constant values, so they are not
   treated as alternator power). The controller has no channel named alternator.
 - API additions (GET only): `/garmin/latest`, `/garmin/csv`.
+
+## Web dashboard (added 2026-12-22)
+
+- `GET /` serves `dashboard.html`: a single-file, mobile-friendly dashboard (plain HTML/CSS/JS and
+  Canvas, no external libraries or CDNs). It opens on **Solar & Events** (PV voltage with
+  night/twilight/daylight shading for Lawrenceville, GA, the Rover mode strip, shore-on bands and
+  Shore ON/OFF markers, an optional battery-voltage overlay and a battery/shore power strip, plus the
+  detected power events list). Other tabs: **Battery & BMS**, **Shore & AC/DC**, **4-Panel Overview**,
+  and **Raw Data** (Rover/BMS/Garmin tables, 50/100/250 rows, CSV download links). Time ranges:
+  12h, 24h, 48h (default), 7d, All; Refresh and an Auto (60 s) toggle.
+- `dashboard_data.py` builds `GET /api/dashboard?hours=12|24|48|168|all` (default 48): compact
+  columnar JSON with timestamps as seconds from `t0`, sky bands, Rover mode and shore segments,
+  detected events (shore connect/disconnect, Rover mode changes, PV drops to 0 V, BMS charge
+  start/stop before the Garmin log began) and latest values. For ranges over 48 h the series are
+  downsampled to roughly 700 points, keeping per-bucket minima/maxima and state transitions.
+  BMS cell voltages outside 2.0-4.5 V (garbled reads) are dropped, as are clock-glitch rows stamped
+  more than a day before the preceding rows.
+- `GET /api/raw?source=rover|bms|garmin&limit=100` returns the newest rows of one log (limit 1-1000);
+  it is only fetched when the Raw Data tab is opened.
+- All responses are gzip-compressed when the client sends `Accept-Encoding: gzip`.
+- Everything is read-only and the existing endpoints are unchanged.

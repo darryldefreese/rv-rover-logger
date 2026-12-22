@@ -4,6 +4,12 @@
 Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv, and the
 Garmin EmpirBus power log: GET /garmin/latest and GET /garmin/csv.
 
+Dashboard (added for the lightweight web front end):
+  GET /                      single-file HTML dashboard (dashboard.html)
+  GET /api/dashboard?hours=  compact columnar JSON (12|24|48|168|all, default 48)
+  GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin), limit 1-1000
+Responses are gzip-compressed when the client sends Accept-Encoding: gzip.
+
 Serves the CSV written by rover_logger.py; it never talks to Bluetooth itself.
 
 Configuration (environment variables; optional config.env next to this script is
@@ -21,6 +27,7 @@ auto-loaded, real environment variables take precedence):
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import os
 import sys
@@ -31,7 +38,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-from rover_logger import load_config_env  # shared config.env loader (stdlib only)
+from rover_logger import load_config_env
+import dashboard_data  # shared config.env loader (stdlib only)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 load_config_env(os.path.join(BASE, "config.env"))
@@ -192,12 +200,47 @@ def read_garmin_latest() -> dict | None:
     return out
 
 
+DASHBOARD_HTML = os.path.join(BASE, "dashboard.html")
+RAW_DEFAULT_LIMIT = 100
+RAW_MAX_LIMIT = 1000
+
+
+def read_raw(source: str, limit: int) -> dict | None:
+    paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH}
+    path = paths.get(source)
+    if path is None:
+        return None
+    if not os.path.exists(path):
+        return {"ok": False, "error": "csv not found"}
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        rows = [r for r in csv.reader(f) if r and any(x.strip() for x in r)]
+    if not rows:
+        return {"ok": True, "source": source, "columns": [], "rows": [], "total": 0}
+    header, body = rows[0], rows[1:]
+    body = [r for r in body if r[0] != header[0]]
+    # Newest first by timestamp string (the format sorts chronologically); stable for ties.
+    order = sorted(range(len(body)), key=lambda i: (body[i][0], i), reverse=True)
+    picked = [body[i] for i in order[:limit]]
+    width = len(header)
+    picked = [(r + [""] * width)[:width] for r in picked]
+    return {"ok": True, "source": source, "limit": limit, "total": len(body),
+            "columns": header, "rows": picked}
+
+
 class RoverHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         # Compact timestamped stdout logging
         now = datetime.now(ET).strftime("%Y-%m-%d %H:%M:%S")
         sys.stdout.write(f"[{now}] {self.address_string()} {format % args}\n")
         sys.stdout.flush()
+
+    def _wants_gzip(self) -> bool:
+        ae = (self.headers.get("Accept-Encoding") or "").lower()
+        for part in ae.split(","):
+            bits = [x.strip() for x in part.split(";")]
+            if bits[0] in ("gzip", "*") and not any(b.replace(" ", "") == "q=0" for b in bits[1:]):
+                return True
+        return False
 
     def _send_common_headers(self, content_type: str, extra: dict[str, str] | None = None) -> None:
         self.send_header("Content-Type", content_type)
@@ -209,12 +252,28 @@ class RoverHandler(BaseHTTPRequestHandler):
             for k, v in extra.items():
                 self.send_header(k, v)
 
+    def _send_body(self, status: int, content_type: str, body: bytes,
+                   extra: dict[str, str] | None = None) -> None:
+        headers = dict(extra or {})
+        headers["Vary"] = "Accept-Encoding"
+        if len(body) >= 512 and self._wants_gzip():
+            body = gzip.compress(body, compresslevel=6, mtime=0)
+            headers["Content-Encoding"] = "gzip"
+        headers["Content-Length"] = str(len(body))
+        self.send_response(status)
+        self._send_common_headers(content_type, headers)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def _send_json(self, status: int, payload: dict) -> None:
         body = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        self.send_response(status)
-        self._send_common_headers("application/json; charset=utf-8", {"Content-Length": str(len(body))})
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_body(status, "application/json; charset=utf-8", body)
+
+    def _send_file(self, path: str, content_type: str, extra: dict[str, str] | None = None) -> None:
+        with open(path, "rb") as f:
+            body = f.read()
+        self._send_body(200, content_type, body, extra)
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -224,6 +283,40 @@ class RoverHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+
+        if path == "/":
+            if not os.path.exists(DASHBOARD_HTML):
+                self._send_json(404, {"ok": False, "error": "dashboard not installed"})
+                return
+            self._send_file(DASHBOARD_HTML, "text/html; charset=utf-8")
+            return
+
+        if path == "/api/dashboard":
+            qs = parse_qs(parsed.query)
+            hours_raw = (qs.get("hours") or ["48"])[0]
+            try:
+                payload = dashboard_data.build(
+                    {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH}, hours_raw, ET)
+            except Exception as exc:  # never take the API down over a dashboard error
+                self._send_json(500, {"ok": False, "error": f"dashboard error: {exc}"})
+                return
+            self._send_json(200, payload)
+            return
+
+        if path == "/api/raw":
+            qs = parse_qs(parsed.query)
+            source = (qs.get("source") or ["rover"])[0].strip().lower()
+            try:
+                limit = int((qs.get("limit") or [str(RAW_DEFAULT_LIMIT)])[0])
+            except ValueError:
+                limit = RAW_DEFAULT_LIMIT
+            limit = max(1, min(RAW_MAX_LIMIT, limit))
+            payload = read_raw(source, limit)
+            if payload is None:
+                self._send_json(400, {"ok": False, "error": "source must be rover, bms or garmin"})
+                return
+            self._send_json(200 if payload.get("ok") else 404, payload)
+            return
 
         if path == "/health":
             self._send_json(200, {"ok": True})
@@ -305,22 +398,8 @@ class RoverHandler(BaseHTTPRequestHandler):
             if not os.path.exists(CSV_PATH):
                 self._send_json(404, {"ok": False, "error": "csv not found"})
                 return
-            size = os.path.getsize(CSV_PATH)
-            self.send_response(200)
-            self._send_common_headers(
-                "text/csv; charset=utf-8",
-                {
-                    "Content-Disposition": 'attachment; filename="rover-1min.csv"',
-                    "Content-Length": str(size),
-                },
-            )
-            self.end_headers()
-            with open(CSV_PATH, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            self._send_file(CSV_PATH, "text/csv; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="rover-1min.csv"'})
             return
 
         if path == "/bms/latest":
@@ -335,22 +414,8 @@ class RoverHandler(BaseHTTPRequestHandler):
             if not os.path.exists(BMS_CSV_PATH):
                 self._send_json(404, {"ok": False, "error": "csv not found"})
                 return
-            size = os.path.getsize(BMS_CSV_PATH)
-            self.send_response(200)
-            self._send_common_headers(
-                "text/csv; charset=utf-8",
-                {
-                    "Content-Disposition": 'attachment; filename="bms-1min.csv"',
-                    "Content-Length": str(size),
-                },
-            )
-            self.end_headers()
-            with open(BMS_CSV_PATH, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            self._send_file(BMS_CSV_PATH, "text/csv; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="bms-1min.csv"'})
             return
 
         if path == "/garmin/latest":
@@ -365,22 +430,8 @@ class RoverHandler(BaseHTTPRequestHandler):
             if not os.path.exists(GARMIN_CSV_PATH):
                 self._send_json(404, {"ok": False, "error": "csv not found"})
                 return
-            size = os.path.getsize(GARMIN_CSV_PATH)
-            self.send_response(200)
-            self._send_common_headers(
-                "text/csv; charset=utf-8",
-                {
-                    "Content-Disposition": 'attachment; filename="garmin-1min.csv"',
-                    "Content-Length": str(size),
-                },
-            )
-            self.end_headers()
-            with open(GARMIN_CSV_PATH, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            self._send_file(GARMIN_CSV_PATH, "text/csv; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="garmin-1min.csv"'})
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})
