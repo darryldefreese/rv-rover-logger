@@ -166,3 +166,22 @@ logged data are never committed.
   `* * * * * /usr/bin/flock -n /tmp/rover-bt2-logger.lock /usr/bin/timeout 58 /home/robbie/bt2-read/bt_loggers.sh >> /home/robbie/bt2-read/logger.log 2>&1`
 - API additions (GET only): `/bms/latest`, `/bms/csv`.
 - `bms_probe_readonly.py`: one-off GATT discovery / reads / passive notification capture.
+
+## Garmin EmpirBus power logger (added 2026-12-22)
+
+- `garmin_logger.py`: strictly read-only 1-minute logger for the Garmin/EmpirBus controller
+  (`ws://192.168.2.108:8888/ws`, override with `GARMIN_HOST` / `GARMIN_PORT`). It opens its own
+  WebSocket next to Homebridge's connection, sends only subscribe (96/0, 96/1), the system request
+  (49/1) and heartbeat acks (128/0), never a control frame (type 17), listens about 2 s, and closes.
+  Standard library only (small built-in WebSocket client). Output: `garmin-1min.csv`; log: `garmin_logger.log`.
+  It is LAN-only, so it runs from its own cron line without the Bluetooth lock
+  (`/tmp/garmin-logger.lock` only prevents overlapping Garmin runs):
+  `* * * * * /usr/bin/timeout 25 /usr/bin/python3 /home/robbie/bt2-read/garmin_logger.py >> /home/robbie/bt2-read/garmin_logger.log 2>&1`
+- Shore power: ATS line voltage 251, current 253, frequency 161 (W = V x A), shore status 245, plus the
+  charger's AC input 231/232/233. When shore is not connected the ATS channels are flagged unavailable
+  and hold stale values, so shore V/A/W are logged as 0.
+- Also logged: inverter AC output 234/235 (AC load W), charger DC output 205/206, house battery
+  218/219/222/225 and DC load 224, engine RPM 104, and channels 105 "Charge Current" / 106 "Charge Voltage"
+  (logged as reported; with the engine off they hold implausible constant values, so they are not
+  treated as alternator power). The controller has no channel named alternator.
+- API additions (GET only): `/garmin/latest`, `/garmin/csv`.

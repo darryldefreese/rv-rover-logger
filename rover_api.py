@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Strictly read-only HTTP JSON API for Renogy Rover Boost 1-minute CSV telemetry.
 
-Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv.
+Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv, and the
+Garmin EmpirBus power log: GET /garmin/latest and GET /garmin/csv.
 
 Serves the CSV written by rover_logger.py; it never talks to Bluetooth itself.
 
@@ -14,6 +15,7 @@ auto-loaded, real environment variables take precedence):
   ROVER_API_HOST   default 0.0.0.0
   ROVER_API_PORT   default 8582
   BMS_CSV_PATH     default: <ROVER_DATA_DIR>/bms-1min.csv
+  GARMIN_CSV_PATH  default: <ROVER_DATA_DIR>/garmin-1min.csv
 """
 
 from __future__ import annotations
@@ -118,6 +120,10 @@ BMS_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("BMS_CSV_PATH") or os.path.join(_data_dir(), "bms-1min.csv")))
 
 
+GARMIN_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("GARMIN_CSV_PATH") or os.path.join(_data_dir(), "garmin-1min.csv")))
+
+
 def _num(v: str):
     v = (v or "").strip()
     if v == "":
@@ -161,6 +167,28 @@ def read_bms_latest() -> dict | None:
         pass
     flags = out.get("status_flags") or ""
     out["status_flags"] = [x.strip() for x in flags.split(";") if x.strip()]
+    return out
+
+
+def read_garmin_latest() -> dict | None:
+    """Last row of garmin-1min.csv (written by garmin_logger.py); never touches the Garmin controller."""
+    if not os.path.exists(GARMIN_CSV_PATH):
+        return None
+    last = None
+    with open(GARMIN_CSV_PATH, "r", encoding="utf-8", newline="") as f:
+        for raw in csv.DictReader(f):
+            if (raw.get("timestamp_et") or "").strip():
+                last = raw
+    if last is None:
+        return None
+    out: dict = {k: (v if k == "timestamp_et" else _num(v)) for k, v in last.items() if k is not None}
+    try:
+        dt = datetime.strptime(out["timestamp_et"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ET)
+        out["timestamp_iso"] = dt.isoformat()
+        out["age_seconds"] = max(0, int((datetime.now(ET) - dt).total_seconds()))
+        out["stale"] = out["age_seconds"] > STALE_THRESHOLD_SECONDS
+    except (KeyError, ValueError):
+        pass
     return out
 
 
@@ -318,6 +346,36 @@ class RoverHandler(BaseHTTPRequestHandler):
             )
             self.end_headers()
             with open(BMS_CSV_PATH, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
+
+        if path == "/garmin/latest":
+            latest = read_garmin_latest()
+            if latest is None:
+                self._send_json(503, {"ok": False, "error": "no Garmin readings yet"})
+                return
+            self._send_json(200, {"ok": True, **latest})
+            return
+
+        if path == "/garmin/csv":
+            if not os.path.exists(GARMIN_CSV_PATH):
+                self._send_json(404, {"ok": False, "error": "csv not found"})
+                return
+            size = os.path.getsize(GARMIN_CSV_PATH)
+            self.send_response(200)
+            self._send_common_headers(
+                "text/csv; charset=utf-8",
+                {
+                    "Content-Disposition": 'attachment; filename="garmin-1min.csv"',
+                    "Content-Length": str(size),
+                },
+            )
+            self.end_headers()
+            with open(GARMIN_CSV_PATH, "rb") as f:
                 while True:
                     chunk = f.read(65536)
                     if not chunk:
