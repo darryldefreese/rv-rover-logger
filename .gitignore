@@ -16,3 +16,9 @@ bt2-venv/
 .DS_Store
 .vscode/
 .idea/
+
+# ntfy power alerts: private topic config and runtime state (never commit)
+ntfy_config.json
+power_alerts_state.json
+.power_alerts.lock
+.power_alerts_state.*
