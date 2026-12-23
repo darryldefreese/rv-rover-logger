@@ -2,7 +2,8 @@
 """Strictly read-only HTTP JSON API for Renogy Rover Boost 1-minute CSV telemetry.
 
 Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv, and the
-Garmin EmpirBus power log: GET /garmin/latest and GET /garmin/csv.
+Garmin EmpirBus power log: GET /garmin/latest and GET /garmin/csv, and the
+ARCO Zeus alternator log: GET /zeus/latest and GET /zeus/csv.
 
 Dashboard (added for the lightweight web front end):
   GET /                      single-file HTML dashboard (dashboard.html)
@@ -22,6 +23,7 @@ auto-loaded, real environment variables take precedence):
   ROVER_API_PORT   default 8582
   BMS_CSV_PATH     default: <ROVER_DATA_DIR>/bms-1min.csv
   GARMIN_CSV_PATH  default: <ROVER_DATA_DIR>/garmin-1min.csv
+  ZEUS_CSV_PATH    default: <ROVER_DATA_DIR>/zeus-1min.csv
 """
 
 from __future__ import annotations
@@ -131,6 +133,9 @@ BMS_CSV_PATH = os.path.abspath(os.path.expanduser(
 GARMIN_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("GARMIN_CSV_PATH") or os.path.join(_data_dir(), "garmin-1min.csv")))
 
+ZEUS_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("ZEUS_CSV_PATH") or os.path.join(_data_dir(), "zeus-1min.csv")))
+
 
 def _num(v: str):
     v = (v or "").strip()
@@ -200,13 +205,38 @@ def read_garmin_latest() -> dict | None:
     return out
 
 
+ZEUS_TEXT_COLS = ("timestamp_et", "raw_state_b3", "d000_hex", "d002_hex", "d003_hex")
+
+
+def read_zeus_latest() -> dict | None:
+    """Last row of zeus-1min.csv (written by zeus_logger.py); never touches Bluetooth."""
+    if not os.path.exists(ZEUS_CSV_PATH):
+        return None
+    last = None
+    with open(ZEUS_CSV_PATH, "r", encoding="utf-8", newline="") as f:
+        for raw in csv.DictReader(f):
+            if (raw.get("timestamp_et") or "").strip():
+                last = raw
+    if last is None:
+        return None
+    out: dict = {k: (v if k in ZEUS_TEXT_COLS else _num(v)) for k, v in last.items() if k is not None}
+    try:
+        dt = datetime.strptime(out["timestamp_et"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ET)
+        out["timestamp_iso"] = dt.isoformat()
+        out["age_seconds"] = max(0, int((datetime.now(ET) - dt).total_seconds()))
+        out["stale"] = out["age_seconds"] > STALE_THRESHOLD_SECONDS
+    except (KeyError, ValueError):
+        pass
+    return out
+
+
 DASHBOARD_HTML = os.path.join(BASE, "dashboard.html")
 RAW_DEFAULT_LIMIT = 100
 RAW_MAX_LIMIT = 1000
 
 
 def read_raw(source: str, limit: int) -> dict | None:
-    paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH}
+    paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH}
     path = paths.get(source)
     if path is None:
         return None
@@ -296,7 +326,8 @@ class RoverHandler(BaseHTTPRequestHandler):
             hours_raw = (qs.get("hours") or ["48"])[0]
             try:
                 payload = dashboard_data.build(
-                    {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH}, hours_raw, ET)
+                    {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH,
+                     "zeus": ZEUS_CSV_PATH}, hours_raw, ET)
             except Exception as exc:  # never take the API down over a dashboard error
                 self._send_json(500, {"ok": False, "error": f"dashboard error: {exc}"})
                 return
@@ -313,7 +344,7 @@ class RoverHandler(BaseHTTPRequestHandler):
             limit = max(1, min(RAW_MAX_LIMIT, limit))
             payload = read_raw(source, limit)
             if payload is None:
-                self._send_json(400, {"ok": False, "error": "source must be rover, bms or garmin"})
+                self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin or zeus"})
                 return
             self._send_json(200 if payload.get("ok") else 404, payload)
             return
@@ -432,6 +463,22 @@ class RoverHandler(BaseHTTPRequestHandler):
                 return
             self._send_file(GARMIN_CSV_PATH, "text/csv; charset=utf-8",
                             {"Content-Disposition": 'attachment; filename="garmin-1min.csv"'})
+            return
+
+        if path == "/zeus/latest":
+            latest = read_zeus_latest()
+            if latest is None:
+                self._send_json(503, {"ok": False, "error": "no Zeus readings yet"})
+                return
+            self._send_json(200, {"ok": True, **latest})
+            return
+
+        if path == "/zeus/csv":
+            if not os.path.exists(ZEUS_CSV_PATH):
+                self._send_json(404, {"ok": False, "error": "csv not found"})
+                return
+            self._send_file(ZEUS_CSV_PATH, "text/csv; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="zeus-1min.csv"'})
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})

@@ -254,6 +254,13 @@ class Snap:
         return None
 
     @property
+    def solar_txt(self):
+        """Solar amps for alert text; '0.0 A (Rover unavailable)' when assumed zero."""
+        if self.solar_a is None:
+            return "0.0 A (Rover unavailable)"
+        return fmt(self.solar_a, " A", 1)
+
+    @property
     def garmin_a(self):
         """House battery current from Garmin (positive = charging)."""
         if not self.g:
@@ -302,9 +309,15 @@ class Snap:
     def net_a(self):
         """Battery charge current (BMS or Garmin fallback) minus solar charging current."""
         c = self.charge_a
-        if c is None or self.solar_a is None:
+        if c is None:
             return None
-        return c - self.solar_a
+        # If the Rover log is stale or missing (e.g. the BT-2 did not respond,
+        # "BT-2 not found"), treat solar as 0 A instead of leaving net_a unknown,
+        # which used to suppress the alternator/aux alerts.
+        solar = self.solar_a
+        if solar is None:
+            solar = 0.0
+        return c - solar
 
     @property
     def sample_ts(self):
@@ -352,7 +365,7 @@ def alt_online_msg(s):
         "Net non-solar charge: %s%s" % (fmt(net, " A", 1, signed=True),
                                         " (%s)" % fmt(w, " W", 0) if w is not None else ""),
         "Battery total: %s, solar from Rover: %s" % (fmt(s.charge_a, " A", 1, signed=True),
-                                                    fmt(s.solar_a, " A", 1)),
+                                                    s.solar_txt),
         battery_line(s),
         "Current source: %s%s" % (s.charge_src or "n/a",
                                   " (BMS unavailable)" if s.charge_src == "Garmin" and not s.b else ""),
@@ -367,7 +380,7 @@ def alt_offline_msg(s):
     lines = [
         "Net non-solar: %s (battery %s, solar %s)" % (fmt(s.net_a, " A", 1, signed=True),
                                                     fmt(s.charge_a, " A", 1, signed=True),
-                                                    fmt(s.solar_a, " A", 1)),
+                                                    s.solar_txt),
         battery_line(s),
         "Current source: %s%s" % (s.charge_src or "n/a",
                                   " (BMS unavailable)" if s.charge_src == "Garmin" and not s.b else ""),
@@ -475,6 +488,7 @@ def evaluate(cfg, dry=False):
         "charge_src": s.charge_src,
         "engine_rpm": s.engine_rpm,
         "solar_a": s.solar_a,
+        "solar_assumed_zero": s.solar_a is None,
         "fresh": {"garmin": bool(s.g), "bms": bool(s.b), "rover": bool(s.r)},
     }
     if not dry:

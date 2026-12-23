@@ -206,3 +206,41 @@ logged data are never committed.
   it is only fetched when the Raw Data tab is opened.
 - All responses are gzip-compressed when the client sends `Accept-Encoding: gzip`.
 - Everything is read-only and the existing endpoints are unchanged.
+
+## ARCO Zeus alternator logger (added 2026-12-23)
+
+- `zeus_logger.py`: strictly read-only 1-minute logger for the ARCO Zeus secondary-alternator
+  regulator. The Zeus only advertises over Bluetooth while the engine runs, and streams three
+  20-byte binary frames (`d0 00`, `d0 02`, `d0 03`) about twice a second on its own over the
+  Nordic UART TX characteristic `6e400003-b5a3-f393-e0a9-e50e24dcca9e`. The logger only connects,
+  subscribes to those notifications, listens up to about 4 s (until one full set arrives) and
+  disconnects. It never writes to the Zeus; the UART RX/command characteristic `6e400002` is never
+  used. Output: `zeus-1min.csv`; log: `zeus_logger.log`.
+- Engine-off gate: before using Bluetooth it reads the latest row of `garmin-1min.csv`. If that row
+  is fresh (within 3 minutes) and shows the engine off, it exits immediately without any scan or
+  connection, so parked runs add no Bluetooth time. If Garmin says the engine is running, or the
+  Garmin row is missing/stale, it scans briefly (by `ZEUS_BLE_MAC` if set, otherwise by advertised
+  name `ZEUS_BLE_NAME`, default `ARCO Smart Regulator`). `--force` bypasses the gate;
+  `ZEUS_DISABLED=1` turns it off. `zeus_logger.py --parse-capture FILE.json` decodes a saved capture.
+- Columns: `timestamp_et`, `alt_current_a`, `alt_voltage_v`, `alt_power_w` (current x voltage),
+  `setpoint_v`, `limit_pct`, `raw_u16_a`, `raw_u16_b`, `raw_temp_b5`, `raw_state_b3`, `d000_hex`,
+  `d002_hex`, `d003_hex`, `rssi`, `frames`, `connect_s`, `listen_s`. ARCO does not publish the
+  protocol: gross current/voltage are high confidence (they matched the Garmin house voltage and
+  charging behaviour), while setpoint, limit, and the `raw_*` fields (possible alternator RPM,
+  temperature and state) are inferred and labelled "(approx.)" on the dashboard.
+- `bt_loggers.sh` runs it after the Rover and BMS loggers inside the same Bluetooth lock; it has its
+  own 18 s timeout and its errors are isolated from the other two loggers.
+- API additions (GET only): `/zeus/latest`, `/zeus/csv`; `/api/raw?source=zeus`.
+- Dashboard: the fourth summary card is now **Alternator · Garmin + Zeus**. While the engine runs it
+  shows Garmin engine RPM, the Zeus gross output (A / V / kW, approx.) and setpoint, and the net
+  house battery charge; when parked it shows the last engine run (time, duration, Zeus gross
+  average/max, net house max, average RPM). A new **Alternator** tab charts Zeus gross W/A, Zeus
+  voltage and setpoint, Garmin engine RPM and net house battery power, and **Raw Data** has a Zeus
+  table. `/api/dashboard` gains `zeus` series and an `alternator` summary.
+
+## Power alerts: Rover fallback (2026-12-23)
+
+- `power_alerts.py`: if the Rover log is stale or missing (for example the BT-2 did not respond),
+  solar charging current is now treated as 0 A instead of leaving the net current unknown, which
+  previously suppressed the Alternator / Aux Charging Online/Offline notifications. The alert text
+  notes "0.0 A (Rover unavailable)" in that case.

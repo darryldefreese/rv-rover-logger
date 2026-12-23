@@ -48,13 +48,13 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
  <div class="k"><h2>Solar · Rover <span class="age" id="ra"></span></h2><div class="big" id="rv">–</div><div class="sub" id="rs"></div></div>
  <div class="k"><h2>House Battery · BMS <span class="age" id="ba"></span></h2><div class="big" id="bv">–</div><div class="sub" id="bs"></div></div>
  <div class="k"><h2>Shore &amp; Coach · Garmin <span class="age" id="ga"></span></h2><div class="big" id="gv">–</div><div class="sub" id="gs"></div></div>
- <div class="k"><h2>Alternator</h2><div class="big muted" style="font-size:16px">Zeus: Not connected yet</div><div class="sub muted" id="zs"></div></div>
+ <div class="k"><h2>Alternator · Garmin + Zeus <span class="age" id="za"></span></h2><div class="big" id="zv" style="font-size:18px">–</div><div class="sub" id="zs"></div></div>
 </div>
 <div class="bar">
  <div class="seg" id="rng"><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="48" class="on">48h</button><button data-h="168">7d</button><button data-h="all">All</button></div>
  <button class="btn" id="ref">Refresh</button><button class="btn" id="auto">Auto (60s)</button><span class="err" id="err"></span>
 </div>
-<div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="raw">Raw Data</button></div>
+<div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="alt">Alternator</button><button data-t="raw">Raw Data</button></div>
 <section id="v-solar">
  <div class="card"><h3>Solar PV voltage &amp; power events</h3>
   <div class="togs" id="tog1"><label><input type="checkbox" data-o="pvw"> <i class="sw" style="background:#e07b00"></i>PV power (W)</label><label><input type="checkbox" data-o="bv" checked> <i class="sw" style="background:#7b4fc9"></i>Battery V</label><label><input type="checkbox" data-o="sub" checked> Power strip (battery W, shore W)</label></div>
@@ -66,10 +66,12 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
 <section id="v-batt" hidden><div class="card"><h3>Battery &amp; BMS</h3><canvas id="c2"></canvas><div class="leg"><span><i class="sw" style="background:#2a9d8f"></i>SOC %</span><span><i class="sw" style="background:#7b4fc9"></i>Pack V</span><span><i class="sw" style="background:#d1495b"></i>Net battery W (+ charging)</span><span><i class="sw" style="background:#e07b00"></i>Cell spread mV</span><span class="muted">Garbled cell reads (outside 2.0–4.5 V) are filtered out.</span></div></div></section>
 <section id="v-shore" hidden><div class="card"><h3>Shore &amp; AC/DC power (Garmin)</h3><canvas id="c3"></canvas><div class="leg"><span><i class="sw" style="background:#2ea043"></i>Shore W (ATS)</span><span><i class="sw" style="background:#1f6fd1"></i>Charger AC input W</span><span><i class="sw" style="background:#e07b00"></i>AC load / inverter W</span><span><i class="sw" style="background:#7b4fc9"></i>DC load W</span><span><i class="sw" style="background:#d1495b"></i>House battery W (Garmin)</span><span id="gl" class="muted"></span></div></div></section>
 <section id="v-quad" hidden><div class="card"><h3>4-panel overview</h3><canvas id="c4"></canvas><div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>PV V</span><span><i class="sw" style="background:#e07b00"></i>PV W</span><span><i class="sw" style="background:#7b4fc9"></i>Battery V</span><span><i class="sw" style="background:#2a9d8f"></i>SOC</span><span><i class="sw" style="background:#2ea043"></i>Shore/charger W</span><span><i class="sw" style="background:#d1495b"></i>Battery W</span><span><i class="sw" style="background:#e07b00"></i>AC load W</span><span><i class="sw" style="background:#e07b00"></i>Cell spread mV</span></div></div></section>
+<section id="v-alt" hidden><div class="card"><h3>Alternator (Garmin + ARCO Zeus)</h3><div class="sub" id="altinfo" style="font-size:13px;margin-bottom:4px"></div><canvas id="c5"></canvas>
+ <div class="leg"><span><i class="sw" style="background:#d1495b"></i>Zeus gross output W (approx.)</span><span><i class="sw" style="background:#e07b00"></i>Zeus gross current A (approx.)</span><span><i class="sw" style="background:#7b4fc9"></i>Zeus voltage / setpoint V (approx.)</span><span><i class="sw" style="background:#1f4e79"></i>Engine RPM (Garmin)</span><span><i class="sw" style="background:#2a9d8f"></i>Net house battery W (Garmin)</span><span class="muted">Zeus values come from its passive Bluetooth stream; field meanings are inferred from observed data. Zeus rows are logged only while the engine runs.</span></div></div></section>
 <section id="v-raw" hidden><div class="card"><h3>Raw data</h3>
- <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button></div>
+ <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button><button data-s="zeus">Zeus</button></div>
  <div class="seg" id="rlim"><button data-n="50">50</button><button data-n="100" class="on">100</button><button data-n="250">250</button></div><span class="muted" id="rinfo"></span></div>
- <div class="dl">Download CSV: <a href="/rover/csv">rover-1min.csv</a><a href="/bms/csv">bms-1min.csv</a><a href="/garmin/csv">garmin-1min.csv</a> · JSON: <a href="/api/dashboard?hours=48">/api/dashboard</a> · <a href="/rover/latest">/rover/latest</a> · <a href="/bms/latest">/bms/latest</a> · <a href="/garmin/latest">/garmin/latest</a></div>
+ <div class="dl">Download CSV: <a href="/rover/csv">rover-1min.csv</a><a href="/bms/csv">bms-1min.csv</a><a href="/garmin/csv">garmin-1min.csv</a><a href="/zeus/csv">zeus-1min.csv</a> · JSON: <a href="/api/dashboard?hours=48">/api/dashboard</a> · <a href="/rover/latest">/rover/latest</a> · <a href="/bms/latest">/bms/latest</a> · <a href="/garmin/latest">/garmin/latest</a> · <a href="/zeus/latest">/zeus/latest</a></div>
  <div class="tw"><table id="rt"><thead></thead><tbody></tbody></table></div></div></section>
 </main><div id="tip"></div>
 <script>
@@ -103,8 +105,48 @@ function kpis(){
  if(g){var on=g.shore==1;$('gv').innerHTML='<span style="color:'+(on?'#2ea043':'#8a94a6')+'">'+(on?'Shore ON':'Shore off')+'</span> <span style="font-size:14px;font-weight:600">'+n(g.shore_w)+' W</span>';
   $('gs').innerHTML='Charger in '+n(g.ac_in_w)+' W · AC load '+n(g.ac_load_w)+' W<br>DC load '+n(g.dc_load_w==null?null:Math.abs(g.dc_load_w))+' W · limit '+n(g.limit_a)+' A';
   $('ga').textContent=age(g.age_s);$('ga').className='age'+(g.age_s>300?' stale':'')}
- $('zs').textContent=g&&D.garmin?'Garmin engine RPM: '+(D.garmin.engine_rpm&&D.garmin.engine_rpm[D.garmin.engine_rpm.length-1]!=null?D.garmin.engine_rpm[D.garmin.engine_rpm.length-1]:'n/a'):'';
+ altcard();
  $('upd').textContent='Updated '+FT.format(Date.now())+' ET';
+}
+function kw(w){return w==null?'–':Math.abs(w)>=1000?n(w/1000,2)+' kW':n(w)+' W'}
+function ago(s){if(s==null)return '';return s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'}
+function altcard(){
+ var A=D.alternator||{},z=A.zeus,L=A.last_run,big=$('zv'),sub=$('zs');
+ var zfresh=z&&z.fresh;
+ if(A.running){
+  big.className='big';big.style.fontSize='18px';
+  big.innerHTML='<span style="color:#2a9d8f">Engine running</span>'+(A.rpm?' <span style="font-size:14px;font-weight:600">· '+n(A.rpm)+' rpm</span>':'');
+  var h='';
+  if(zfresh)h+='Zeus gross (approx.): <b>'+n(z.a,1)+' A · '+n(z.v,2)+' V · '+kw(z.w)+'</b><br>Setpoint (approx.) '+n(z.setpoint_v,1)+' V'+(z.limit_pct!=null?' · limit '+n(z.limit_pct)+'%':'')+'<br>';
+  else h+='<span class="muted">Zeus: no fresh Bluetooth sample</span><br>';
+  h+='Net house: '+sgn(A.bms_a!=null?A.bms_a:A.house_a,1)+' A · '+sgn(A.house_w)+' W';
+  sub.innerHTML=h;$('za').textContent=zfresh?age(z.age_s):(A.rpm_age_s!=null?age(A.rpm_age_s):'');
+ }else{
+  big.className='big';big.style.fontSize='18px';
+  big.innerHTML='<span class="muted">Engine off</span>'+(A.rpm_age_s!=null&&A.rpm_age_s<=300?'':' <span class="muted" style="font-size:12px">(Garmin stale)</span>');
+  var t='Net house: '+sgn(A.bms_a!=null?A.bms_a:A.house_a,1)+' A';
+  if(L){t+='<br>Last run: '+esc(L.start_label.replace(/^\w+, /,''))+' · '+n(L.minutes)+' min';
+   if(L.zeus)t+='<br>Zeus gross (approx.) avg '+n(L.zeus.a_avg,1)+' A · max '+kw(L.zeus.w_max);
+   if(L.net_a_max!=null)t+='<br>Net house max '+sgn(L.net_a_max,1)+' A'+(L.rpm_avg!=null?' · avg '+n(L.rpm_avg)+' rpm':'');
+  }else t+='<br><span class="muted">No engine run logged yet</span>';
+  sub.innerHTML=t;$('za').textContent=L?ago(L.age_s):'';
+ }
+ var ai=$('altinfo');if(ai){var x='';
+  if(L){x='Last engine run '+esc(L.start_label)+' → '+esc(L.end_label)+' ET ('+n(L.minutes)+' min)';
+   if(L.rpm_avg!=null)x+=' · RPM avg '+n(L.rpm_avg)+', max '+n(L.rpm_max);
+   if(L.net_a_avg!=null)x+=' · net house avg '+sgn(L.net_a_avg,1)+' A';
+   if(L.zeus)x+='<br>Zeus (approx.): '+n(L.zeus.samples)+' samples · gross avg '+n(L.zeus.a_avg,1)+' A / '+kw(L.zeus.w_avg)+' · max '+n(L.zeus.a_max,1)+' A / '+kw(L.zeus.w_max)+' · max '+n(L.zeus.v_max,2)+' V · setpoint '+n(L.zeus.setpoint_v,1)+' V';
+   else x+='<br><span class="muted">No Zeus Bluetooth samples for this run.</span>';
+  }else x='<span class="muted">No engine run in the logs yet.</span>';
+  ai.innerHTML=x}
+}
+function alt(){
+ var cv=$('c5'),mob=cv.clientWidth<560,g=D.garmin||{},z=D.zeus||{},hh=mob?120:150;
+ // Zeus samples are ~1/min while running; isolated samples are drawn as dots by the engine.
+ var panels=[{h:hh,title:'Zeus gross output (approx.): W (left) · A (right)',left:[{src:z,k:'alt_power_w',col:'#d1495b',w:1.8,dots:true}],right:[{src:z,k:'alt_current_a',col:'#e07b00',w:1.4,dots:true}],zero:true,lc:'#d1495b',rc:'#e07b00'},
+  {h:hh,title:'Zeus voltage & setpoint V (approx., left) · engine RPM (Garmin, right)',left:[{src:z,k:'alt_voltage_v',col:'#7b4fc9',w:1.6,dots:true},{src:z,k:'setpoint_v',col:'#7b4fc9',w:1.1,dash:[5,3],dots:true}],right:[{src:g,k:'engine_rpm',col:'#1f4e79',w:1.4}],zero:true,dflt:[48,58],lc:'#7b4fc9',rc:'#1f4e79'},
+  {h:hh,title:'Net house battery power (W, Garmin, + charging)',left:[{src:g,k:'house_power_w',col:'#2a9d8f',w:1.6}],zero:true,gap:0}];
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true});
 }
 function events(){
  var u=$('evl'),e=(D.events||[]).slice().reverse();
@@ -160,7 +202,8 @@ function draw(cv,panels,opt){
   function line(s,src,Yf){if(!src||!src.t)return;var t=src.t,a=src[s.k],st=false;c.strokeStyle=s.col;c.lineWidth=s.w||1.6;if(s.dash)c.setLineDash(s.dash);c.beginPath();
    for(var i=0;i<t.length;i++){var val=a[i];if(val==null||(i>0&&t[i]-t[i-1]>Math.max(180,(D.downsampled?(D.t1-D.t0)/150:0)))){st=false;if(val==null)continue}
     var x=X(t[i]),yy=Yf(val);if(!st){c.moveTo(x,yy);st=true}else c.lineTo(x,yy)}
-   c.stroke();c.setLineDash([])}
+   c.stroke();c.setLineDash([]);
+   if(s.dots){c.fillStyle=s.col;for(var j=0;j<t.length;j++){if(a[j]==null)continue;c.beginPath();c.arc(X(t[j]),Yf(a[j]),2.4,0,6.2832);c.fill()}}}
   p.left.forEach(function(s){if(!s.hide)line(s,s.src,Y)});
   if(B)p.right.forEach(function(s){if(!s.hide)line(s,s.src,Y2)});
   // panel title
@@ -227,7 +270,7 @@ function quad(){
   {h:hh,title:'Cell spread mV',left:[{src:sp,k:'v',col:'#e07b00',w:1.5}],zero:true,gap:0}];
  cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:true,right:true});
 }
-var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad]};
+var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad],alt:['c5',alt]};
 function render(){if(!D)return;kpis();events();if(views[tab])views[tab][1]()}
 
 // crosshair
@@ -240,6 +283,8 @@ function bind(cv){
   function row(l,v){h+='<br>'+l+': '+v}
   if(r){row('PV',n(near(r,'pv_v',o),1)+' V · '+n(near(r,'pv_w',o))+' W');var sc=near(r,'state_code',o);if(sc!=null)row('Rover mode',{0:'Not Charging',2:'MPPT',4:'Boost',5:'Float'}[sc]||sc)}
   if(b){row('Battery',n(near(b,'pack_v',o),2)+' V · '+n(near(b,'soc_pct',o))+'% · '+sgn(near(b,'power_w',o))+' W');var a=near(b,'cell_min_v',o),z=near(b,'cell_max_v',o);if(a!=null&&z!=null)row('Cell spread',Math.round((z-a)*1000)+' mV')}
+  if(tab==='alt'){var zz=D.zeus;if(zz){var zc=near(zz,'alt_current_a',o);if(zc!=null)row('Zeus gross (approx.)',n(zc,1)+' A · '+n(near(zz,'alt_voltage_v',o),2)+' V · '+kw(near(zz,'alt_power_w',o)))}
+   if(g)row('Engine RPM',n(near(g,'engine_rpm',o)))}
   if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
   tip.innerHTML=h;tip.style.display='block';
   var tx=pt.clientX+14,ty=pt.clientY+14;if(tx+tip.offsetWidth>innerWidth-4)tx=pt.clientX-tip.offsetWidth-10;if(ty+tip.offsetHeight>innerHeight-4)ty=pt.clientY-tip.offsetHeight-10;
@@ -247,7 +292,7 @@ function bind(cv){
  function lv(){tip.style.display='none';if(cv._cx!=null){cv._cx=null;views[tab][1]()}}
  cv.addEventListener('mousemove',mv);cv.addEventListener('mouseleave',lv);
  cv.addEventListener('touchstart',mv,{passive:false});cv.addEventListener('touchmove',mv,{passive:false});cv.addEventListener('touchend',lv)}
-['c1','c2','c3','c4'].forEach(function(id){bind($(id))});
+['c1','c2','c3','c4','c5'].forEach(function(id){bind($(id))});
 
 // ---------- raw ----------
 var rsrc='rover',rlim=100;
@@ -264,7 +309,7 @@ function load(){
 
 $('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});load()};
 $('tabs').onclick=function(e){var b=e.target.closest('button');if(!b)return;tab=b.dataset.t;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});
- ['solar','batt','shore','quad','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else render()};
+ ['solar','batt','shore','quad','alt','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else render()};
 $('tog1').onchange=function(e){opts[e.target.dataset.o]=e.target.checked;render()};
 $('ref').onclick=function(){load();if(tab==='raw')raw()};
 $('auto').onclick=function(){if(timer){clearInterval(timer);timer=null;this.classList.remove('on')}else{timer=setInterval(function(){load();if(tab==='raw')raw()},60000);this.classList.add('on')}};
@@ -272,7 +317,7 @@ $('rsrc').onclick=function(e){var b=e.target.closest('button');if(!b)return;rsrc
 $('rlim').onclick=function(e){var b=e.target.closest('button');if(!b)return;rlim=+b.dataset.n;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});raw()};
 var rsz;window.addEventListener('resize',function(){clearTimeout(rsz);rsz=setTimeout(render,120)});
 var hq=new URLSearchParams(location.hash.slice(1));if(hq.get('h')){hours=hq.get('h');[].forEach.call($('rng').children,function(x){x.classList.toggle('on',x.dataset.h===hours)})}
-var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
+var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','alt','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
 load();
 })();
 </script></body></html>

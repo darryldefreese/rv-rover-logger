@@ -1,7 +1,7 @@
 """Read-only dashboard data builder for rover_api.py.
 
-Reads the 1-minute CSV logs written by rover_logger.py, bms_logger.py and
-garmin_logger.py and builds the compact columnar JSON served at
+Reads the 1-minute CSV logs written by rover_logger.py, bms_logger.py,
+garmin_logger.py and zeus_logger.py (ARCO Zeus alternator regulator) and builds the compact columnar JSON served at
 /api/dashboard. Never writes anything and never talks to any device.
 """
 from __future__ import annotations
@@ -26,11 +26,17 @@ GARMIN_COLS = {"shore_connected": "shore_connected", "shore_v": "shore_v", "shor
                "dc_load_w": "dc_load_w", "house_v": "house_v", "house_a": "house_a",
                "house_power_w": "house_power_w", "house_soc_pct": "house_soc_pct",
                "shore_limit_a": "shore_limit_a", "inverting": "inverting", "engine_rpm": "engine_rpm"}
+ZEUS_COLS = {"alt_current_a": "alt_current_a", "alt_voltage_v": "alt_voltage_v",
+             "alt_power_w": "alt_power_w", "setpoint_v": "setpoint_v", "limit_pct": "limit_pct",
+             "raw_u16_a": "raw_u16_a", "raw_temp_b5": "raw_temp_b5", "rssi": "rssi"}
+ZEUS_GAP_S = 150     # Zeus rows exist only while the engine runs; break lines between runs
+RPM_SCALED_MIN = 50000  # Garmin raw RPM at/above this is rpm x 1000
 STATE_NAMES = {0: "Not Charging", 1: "Constant Current", 2: "MPPT", 3: "Equalize", 4: "Boost",
                5: "Float", 6: "Overcharge", 7: "Constant Voltage"}
 DECIMALS = {"soc_pct": 0, "house_soc_pct": 0, "pv_w": 0, "power_w": 0, "shore_w": 0, "ac_input_w": 0,
             "ac_load_w": 0, "dc_load_w": 0, "house_power_w": 0, "state_code": 0, "shore_connected": 0,
-            "inverting": 0, "engine_rpm": 0}
+            "inverting": 0, "engine_rpm": 0, "alt_power_w": 0, "raw_u16_a": 0,
+            "raw_temp_b5": 0, "rssi": 0, "limit_pct": 0}
 
 
 def _f(v):
@@ -90,6 +96,9 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
         for name, col in cols.items():
             out[name].append((raw.get(col) or "").strip() or None if name == "status_hex"
                             else _f(raw.get(col)))
+    if "engine_rpm" in cols:
+        out["engine_rpm"] = [v / 1000.0 if v is not None and v >= RPM_SCALED_MIN else v
+                             for v in out["engine_rpm"]]
     if "state_code" in cols:
         out["state_name"] = [STATE_NAMES.get(int(c), "Unknown") if c is not None else None
                              for c in out["state_code"]]
@@ -254,11 +263,129 @@ def _fmt(tz, t):
     return datetime.fromtimestamp(t, tz).strftime("%a %b %-d, %-I:%M %p")
 
 
+def _runs(t: list, gap=ZEUS_GAP_S) -> list:
+    """Group consecutive timestamps into runs [(first_idx, last_idx)]."""
+    runs = []
+    for i in range(len(t)):
+        if runs and t[i] - t[runs[-1][1]] <= gap:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    return runs
+
+
+def _runs_flagged(t: list, flag: list, gap=GAP_S) -> list:
+    """Runs [(first_idx, last_idx)] of consecutive flag==1 samples (no gaps inside)."""
+    runs = []
+    prev = None
+    for i, f in enumerate(flag):
+        if not f:
+            prev = None
+            continue
+        if prev is not None and t[i] - t[prev] <= gap:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+        prev = i
+    return runs
+
+
+def _rng(vals, a, z, fn):
+    xs = [v for v in vals[a:z + 1] if v is not None]
+    return fn(xs) if xs else None
+
+
+def alternator_summary(gm: dict, bm: dict, ze: dict, now: int, tz) -> dict:
+    """Alternator card data: Garmin engine RPM + net house charge, Zeus gross output.
+
+    'last_run' summarises the most recent engine run (from Garmin RPM when
+    available, otherwise from the Zeus rows), so the card stays useful parked.
+    """
+    out: dict = {"running": False, "rpm": None, "rpm_age_s": None}
+    rpm_fresh = False
+    if gm.get("t"):
+        i = len(gm["t"]) - 1
+        age = max(0, now - gm["t"][i])
+        rpm = gm["engine_rpm"][i]
+        out["rpm_age_s"] = age
+        if age <= 300:
+            rpm_fresh = True
+            out["rpm"] = 0 if rpm is None else round(rpm)
+            out["running"] = rpm is not None and rpm > 0
+        out["house_a"] = gm["house_a"][i]
+        out["house_w"] = None if gm["house_power_w"][i] is None else round(gm["house_power_w"][i])
+        out["house_v"] = gm["house_v"][i]
+        out["garmin_ts"] = gm["ts_et"][i]
+    if bm.get("t"):
+        i = len(bm["t"]) - 1
+        if now - bm["t"][i] <= 300:
+            out["bms_a"] = bm["current_a"][i]
+    if ze.get("t"):
+        i = len(ze["t"]) - 1
+        age = max(0, now - ze["t"][i])
+        out["zeus"] = {"ts": ze["ts_et"][i], "age_s": age, "fresh": age <= 180,
+                       "a": ze["alt_current_a"][i], "v": ze["alt_voltage_v"][i],
+                       "w": None if ze["alt_power_w"][i] is None else round(ze["alt_power_w"][i]),
+                       "setpoint_v": ze["setpoint_v"][i], "limit_pct": ze["limit_pct"][i],
+                       "rssi": ze["rssi"][i]}
+        if not rpm_fresh and age <= 180:
+            out["running"] = True
+    else:
+        out["zeus"] = None
+
+    # ---- last engine run ----
+    last = None
+    if gm.get("t"):
+        run_flag = [1 if (r is not None and r > 0) else 0 for r in gm["engine_rpm"]]
+        segs = _runs_flagged(gm["t"], run_flag)
+        if segs:
+            a, z = segs[-1]
+            last = {"start": gm["t"][a], "end": gm["t"][z], "src": "garmin"}
+            rp = [v for v in gm["engine_rpm"][a:z + 1] if v is not None]
+            last["rpm_avg"] = round(sum(rp) / len(rp)) if rp else None
+            last["rpm_max"] = round(max(rp)) if rp else None
+            ha = [v for v in gm["house_a"][a:z + 1] if v is not None]
+            # Garmin house_power_w is negative while charging, so report the
+            # largest magnitude seen while the net current was charging.
+            hw = [abs(w) for a_, w in zip(gm["house_a"][a:z + 1], gm["house_power_w"][a:z + 1])
+                  if w is not None and a_ is not None and a_ > 0]
+            last["net_a_avg"] = round(sum(ha) / len(ha), 1) if ha else None
+            last["net_a_max"] = round(max(ha), 1) if ha else None
+            last["net_w_max"] = round(max(hw)) if hw else None
+    if ze.get("t"):
+        runs = _runs(ze["t"])
+        a, z = runs[-1]
+        zs, zend = ze["t"][a], ze["t"][z]
+        if last is None or zend >= last["start"] - 300:
+            if last is None:
+                last = {"start": zs, "end": zend, "src": "zeus"}
+            last["zeus"] = {
+                "samples": z - a + 1,
+                "a_avg": _rng(ze["alt_current_a"], a, z, lambda x: round(sum(x) / len(x), 1)),
+                "a_max": _rng(ze["alt_current_a"], a, z, lambda x: round(max(x), 1)),
+                "w_avg": _rng(ze["alt_power_w"], a, z, lambda x: round(sum(x) / len(x))),
+                "w_max": _rng(ze["alt_power_w"], a, z, lambda x: round(max(x))),
+                "v_max": _rng(ze["alt_voltage_v"], a, z, lambda x: round(max(x), 2)),
+                "setpoint_v": ze["setpoint_v"][z],
+            }
+            last["start"] = min(last["start"], zs)
+            last["end"] = max(last["end"], zend)
+    if last:
+        last["start_label"] = _fmt(tz, last["start"])
+        last["end_label"] = _fmt(tz, last["end"])
+        last["minutes"] = max(1, round((last["end"] - last["start"]) / 60) + 1)
+        last["age_s"] = max(0, now - last["end"])
+        last.pop("start"), last.pop("end")
+    out["last_run"] = last
+    return out
+
+
 def build(paths: dict, hours_raw: str, tz) -> dict:
     now = int(datetime.now(tz).timestamp())
     rv = load(paths["rover"], ROVER_COLS, tz)
     bm = load(paths["bms"], BMS_COLS, tz)
     gm = load(paths["garmin"], GARMIN_COLS, tz)
+    ze = load(paths["zeus"], ZEUS_COLS, tz) if paths.get("zeus") else {"t": []}
     starts = [s["t"][0] for s in (rv, bm, gm) if s.get("t")]
     ends = [s["t"][-1] for s in (rv, bm, gm) if s.get("t")]
     t1 = max(ends + [now - 86400 * 3650]) + 60
@@ -305,6 +432,15 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
     if bm.get("t"):
         out["bms"] = pack(bm, ["pack_v", "current_a", "power_w", "soc_pct", "cell_min_v", "cell_max_v",
                                "spread_mv"])
+    if ze.get("t"):
+        a, z = _win(ze, t0 - 60, t1)
+        idx = list(range(a, z))
+        names = ["alt_current_a", "alt_voltage_v", "alt_power_w", "setpoint_v", "limit_pct",
+                 "raw_u16_a", "raw_temp_b5", "rssi"]
+        d = {"t": [ze["t"][i] - t0 for i in idx]}
+        for n in names:
+            d[n] = [_round(n, ze[n][i]) for i in idx]
+        out["zeus"] = d
     if gm.get("t"):
         out["garmin"] = pack(gm, ["shore_connected", "shore_w", "ac_input_w", "ac_load_w", "dc_load_w",
                                   "house_power_w", "house_v", "house_a", "shore_limit_a", "engine_rpm"],
@@ -404,8 +540,8 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                           "ac_in_w": gm["ac_input_w"][i], "ac_load_w": gm["ac_load_w"][i],
                           "dc_load_w": gm["dc_load_w"][i], "limit_a": gm["shore_limit_a"][i],
                           "inverting": gm["inverting"][i]}
-    live["zeus"] = {"connected": False}
     out["live"] = live
+    out["alternator"] = alternator_summary(gm, bm, ze, now, tz)
     out["coverage"] = {k: ([s["ts_et"][0], s["ts_et"][-1]] if s.get("t") else None)
-                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm))}
+                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze))}
     return out
