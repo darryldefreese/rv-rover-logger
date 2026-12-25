@@ -111,14 +111,14 @@ class DashboardCerboTests(unittest.TestCase):
         now = datetime.now(TZ)
         t1 = now.strftime("%Y-%m-%d %H:%M:%S")
         header = cerbo_logger.HEADER
-        def row(ts, relay2, label):
+        def row(ts, relay1, label):
             vals = {h: "" for h in header}
             vals.update({
                 "timestamp_et": ts,
-                "relay2_state": str(relay2),
-                "relay2_label": label,
-                "relay1_state": "1",
-                "relay1_label": "Closed",
+                "relay1_state": str(relay1),
+                "relay1_label": label,
+                "relay2_state": "0",
+                "relay2_label": "Open",
                 "vebus_state": "3",
                 "vebus_state_name": "Bulk",
                 "vebus_mode": "3",
@@ -146,11 +146,16 @@ class DashboardCerboTests(unittest.TestCase):
         }
         out = dashboard_data.build(paths, "48", TZ)
         self.assertIn("cerbo", out)
-        self.assertEqual(out["cerbo"]["relay2_state"], [1, 0])
+        self.assertEqual(out["cerbo"]["relay1_state"], [1, 0])
+        self.assertEqual(out["cerbo"]["relay2_state"], [0, 0])
+        self.assertEqual(out["live"]["cerbo"]["relay1_label"], "Open")
         self.assertEqual(out["live"]["cerbo"]["relay2_label"], "Open")
         self.assertEqual(out["live"]["cerbo"]["vebus_state_name"], "Bulk")
         kinds = [e["kind"] for e in out["events"]]
-        self.assertIn("relay2_open", kinds)
+        self.assertIn("relay1_open", kinds)
+        self.assertNotIn("relay2_open", kinds)
+        texts = [e["text"] for e in out["events"]]
+        self.assertIn("Cerbo Relay 1 opened", texts)
 
 
 if __name__ == "__main__":

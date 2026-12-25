@@ -295,9 +295,9 @@ logged data are never committed.
   BMS limits CVL / CCL / DCL. `Io/AllowToCharge` is stored when the BMS publishes it; this
   coach's Lithionics RV-C battery did not publish that path.
 - API additions (GET only): `/cerbo/latest`, `/cerbo/csv`, `/api/raw?source=cerbo`.
-  `/api/dashboard` includes `cerbo` series, `live.cerbo`, and events for Relay 2 open/close,
+  `/api/dashboard` includes `cerbo` series, `live.cerbo`, and events for Relay 1 open/close,
   MultiPlus state/mode changes, and MultiPlus/BMS alarm changes. Offline snapshots embed the
   Cerbo raw rows too.
-- Dashboard: the Solar card shows a Relay 2 pill (`Relay 2: Closed` or `Relay 2: OPEN`).
+- Dashboard: the Solar card shows a Relay 1 pill (`Relay 1: Closed` or `Relay 1: OPEN`). Relay 1 is the wired solar cutoff; Relay 2 is unused.
   A **Victron · Cerbo** tab shows the summary and charts MultiPlus AC in/out W, BMS CCL/CVL,
-  and the Relay 2 state. **Raw Data** has a Cerbo source.
+  and the Relay 1 state. The Cerbo summary still lists Relay 2 as unused. **Raw Data** has a Cerbo source.

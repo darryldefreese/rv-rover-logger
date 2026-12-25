@@ -78,7 +78,7 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
 <section id="v-cerbo" hidden><div class="card"><h3>Victron · Cerbo GX</h3>
  <div class="sub" id="cerboinfo" style="font-size:13px;margin-bottom:6px"></div>
  <canvas id="c6"></canvas>
- <div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>MultiPlus AC in W</span><span><i class="sw" style="background:#e07b00"></i>MultiPlus AC out W</span><span><i class="sw" style="background:#2a9d8f"></i>BMS charge current limit CCL (A)</span><span><i class="sw" style="background:#7b4fc9"></i>BMS charge voltage limit CVL (V)</span><span><i class="sw" style="background:#d1495b"></i>Relay 2 state (1 = Closed, 0 = Open)</span><span class="muted">Read-only from the Cerbo GX. Relay state 1 = Closed, 0 = Open.</span></div></div></section>
+ <div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>MultiPlus AC in W</span><span><i class="sw" style="background:#e07b00"></i>MultiPlus AC out W</span><span><i class="sw" style="background:#2a9d8f"></i>BMS charge current limit CCL (A)</span><span><i class="sw" style="background:#7b4fc9"></i>BMS charge voltage limit CVL (V)</span><span><i class="sw" style="background:#d1495b"></i>Relay 1 state (1 = Closed, 0 = Open)</span><span class="muted">Read-only from the Cerbo GX. Relay state 1 = Closed, 0 = Open.</span></div></div></section>
 <section id="v-raw" hidden><div class="card"><h3>Raw data</h3>
  <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button><button data-s="zeus">Zeus</button><button data-s="cerbo">Cerbo</button></div>
  <div class="seg" id="rlim"><button data-n="50">50</button><button data-n="100" class="on">100</button><button data-n="250">250</button></div><span class="muted" id="rinfo"></span></div>
@@ -94,7 +94,7 @@ var SKY={night:'#dfe3ec',twi:'#ece6f7',day:'#fff6e0'};
 var MODE={'Not Charging':'#9aa3ad','MPPT':'#2a9d8f','Boost':'#f0a020','Float':'#5b8def','Equalize':'#c77dff'};
 var RS='#c026d3';
 var SNAP=window.__SNAPSHOT__||null;
-var EV={relay2_closed:'#2a9d8f',relay2_open:'#c0392b',vebus_state:'#1f6fd1',vebus_mode:'#1f4e79',vebus_alarm:'#c0392b',vebus_alarm_clear:'#2a9d8f',bms_alarm:'#c0392b',bms_alarm_clear:'#2a9d8f',allow_charge:'#7b4fc9',logger_restart:RS,shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
+var EV={relay1_closed:'#2a9d8f',relay1_open:'#c0392b',vebus_state:'#1f6fd1',vebus_mode:'#1f4e79',vebus_alarm:'#c0392b',vebus_alarm_clear:'#2a9d8f',bms_alarm:'#c0392b',bms_alarm_clear:'#2a9d8f',allow_charge:'#7b4fc9',logger_restart:RS,shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
 var F=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'});
 var FD=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'});
 var FH=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric'});
@@ -126,10 +126,10 @@ function kw(w){return w==null?'–':Math.abs(w)>=1000?n(w/1000,2)+' kW':n(w)+' W
 function ago(s){if(s==null)return '';return s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'}
 
 function relayPill(){
- var c=(D.live||{}).cerbo; if(!c||c.relay2_state==null) return '';
- var closed=c.relay2_state==1;
- var lab=c.relay2_label|| (closed?'Closed':'Open');
- var txt=closed?('Relay 2: '+lab):('Relay 2: '+(lab==='Open'?'OPEN':lab));
+ var c=(D.live||{}).cerbo; if(!c||c.relay1_state==null) return '';
+ var closed=c.relay1_state==1;
+ var lab=c.relay1_label|| (closed?'Closed':'Open');
+ var txt=closed?('Relay 1: '+lab):('Relay 1: '+(lab==='Open'?'OPEN':lab));
  return ' <span class="pill" style="background:'+(closed?'#2a9d8f':'#c0392b')+'">'+esc(txt)+'</span>';
 }
 function cerbo(){
@@ -144,7 +144,8 @@ function cerbo(){
    var al=[];
    if(L.vebus_alarm_active==1) al.push('MultiPlus '+(L.vebus_alarms||'alarm'));
    if(L.bms_alarm_active==1) al.push('BMS '+(L.bms_alarms||'alarm'));
-   info.innerHTML='Relay 1: <b>'+esc(r1)+'</b> · Relay 2: <b>'+esc(L.relay2_state==0?'OPEN':r2)+'</b>'+(L.relay2_function_name?' ('+esc(L.relay2_function_name)+')':'')
+   var r1txt=L.relay1_state==0?'OPEN':r1;
+   info.innerHTML='Relay 1: <b>'+esc(r1txt)+'</b> · Relay 2: <b>'+esc(r2)+'</b> (unused)'
     +'<br>MultiPlus-II: <b>'+esc(L.vebus_state_name||'–')+'</b> · mode '+esc(L.vebus_mode_name||'–')+' · AC in '+n(L.ac_in_p)+' W · AC out '+n(L.ac_out_p)+' W'
     +'<br>BMS limits: CVL '+n(L.bms_cvl_v,2)+' V · CCL '+n(L.bms_ccl_a,1)+' A · DCL '+n(L.bms_dcl_a,1)+' A · Allow-to-Charge '+esc(allow)
     +'<br>Alarms: '+(al.length?esc(al.join('; ')):'none active')
@@ -154,7 +155,7 @@ function cerbo(){
  var panels=[
   {h:hh,title:'MultiPlus-II AC input & output (W)',left:[{src:c,k:'ac_in_p',col:'#1f6fd1',w:1.8},{src:c,k:'ac_out_p',col:'#e07b00',w:1.4}],zero:true},
   {h:hh,title:'BMS charge limits: CCL (A, left) · CVL (V, right)',left:[{src:c,k:'bms_ccl_a',col:'#2a9d8f',w:1.6}],right:[{src:c,k:'bms_cvl_v',col:'#7b4fc9',w:1.4}],lc:'#2a9d8f',rc:'#7b4fc9'},
-  {h:mob?70:84,title:'Relay 2 state (1 = Closed, 0 = Open)',left:[{src:c,k:'relay2_state',col:'#d1495b',w:2}],zero:true,dflt:[0,1],gap:0}
+  {h:mob?70:84,title:'Relay 1 state (1 = Closed, 0 = Open)',left:[{src:c,k:'relay1_state',col:'#d1495b',w:2}],zero:true,dflt:[0,1],gap:0}
  ];
  cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true});
 }
@@ -350,7 +351,7 @@ function bind(cv){
   if(b){row('Battery',n(near(b,'pack_v',o),2)+' V · '+n(near(b,'soc_pct',o))+'% · '+sgn(near(b,'power_w',o))+' W');var a=near(b,'cell_min_v',o),z=near(b,'cell_max_v',o);if(a!=null&&z!=null)row('Cell spread',Math.round((z-a)*1000)+' mV')}
   if(tab==='alt'){var zz=D.zeus;if(zz){var zc=near(zz,'alt_current_a',o);if(zc!=null)row('Zeus gross (approx.)',n(zc,1)+' A · '+n(near(zz,'alt_voltage_v',o),2)+' V · '+kw(near(zz,'alt_power_w',o)))}
    if(g)row('Engine RPM',n(near(g,'engine_rpm',o)))}
-  if(tab==='cerbo'){var cc=D.cerbo;if(cc){var rs=near(cc,'relay2_state',o);if(rs!=null)row('Relay 2',rs==1?'Closed':'OPEN');row('MultiPlus AC',n(near(cc,'ac_in_p',o))+' W in · '+n(near(cc,'ac_out_p',o))+' W out');row('BMS limits','CCL '+n(near(cc,'bms_ccl_a',o),1)+' A · CVL '+n(near(cc,'bms_cvl_v',o),2)+' V')}}
+  if(tab==='cerbo'){var cc=D.cerbo;if(cc){var rs=near(cc,'relay1_state',o);if(rs!=null)row('Relay 1',rs==1?'Closed':'OPEN');row('MultiPlus AC',n(near(cc,'ac_in_p',o))+' W in · '+n(near(cc,'ac_out_p',o))+' W out');row('BMS limits','CCL '+n(near(cc,'bms_ccl_a',o),1)+' A · CVL '+n(near(cc,'bms_cvl_v',o),2)+' V')}}
   if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
   var tol=Math.max(180,(D.t1-D.t0)/120);(D.restarts||[]).forEach(function(e){if(Math.abs(e.t-o)<=tol)h+='<br><span style="color:#f0a0ff">↻ '+esc(e.text)+' · '+esc(e.label.replace(/^\w+, /,''))+'</span>'});
   tip.innerHTML=h;tip.style.display='block';

@@ -484,7 +484,7 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
             "bms_allow_to_charge", "bms_allow_to_discharge",
             "vebus_alarm_active", "bms_alarm_active", "system_charge_disabled",
             "bms_soc_pct", "bms_v",
-        ], ("relay2_state", "vebus_state", "vebus_mode", "vebus_alarm_active",
+        ], ("relay1_state", "relay2_state", "vebus_state", "vebus_mode", "vebus_alarm_active",
             "bms_alarm_active", "bms_allow_to_charge"))
     out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
 
@@ -555,15 +555,14 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
         def _lab(i, key, fallback):
             v = ce.get(key, [None] * len(t))[i]
             return v if v else fallback
-        r2 = ce["relay2_state"]
+        r1 = ce["relay1_state"]
         for i in range(1, len(t)):
-            if r2[i] is None or r2[i - 1] is None or r2[i] == r2[i - 1]:
+            if r1[i] is None or r1[i - 1] is None or r1[i] == r1[i - 1]:
                 continue
             if t[i] - t[i - 1] > GAP_S * 4:
                 continue
-            lab = _lab(i, "relay2_label", "Closed" if r2[i] == 1 else "Open")
-            add(t[i], "relay2_closed" if r2[i] == 1 else "relay2_open",
-                f"Cerbo Relay 2 {lab}")
+            add(t[i], "relay1_closed" if r1[i] == 1 else "relay1_open",
+                "Cerbo Relay 1 closed" if r1[i] == 1 else "Cerbo Relay 1 opened")
         for key, kind, title in (
             ("vebus_state", "vebus_state", "MultiPlus-II state"),
             ("vebus_mode", "vebus_mode", "MultiPlus-II mode"),
