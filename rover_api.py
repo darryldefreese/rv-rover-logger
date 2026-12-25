@@ -8,7 +8,8 @@ ARCO Zeus alternator log: GET /zeus/latest and GET /zeus/csv.
 Dashboard (added for the lightweight web front end):
   GET /                      single-file HTML dashboard (dashboard.html)
   GET /api/dashboard?hours=  compact columnar JSON (12|24|48|168|all, default 48)
-  GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin), limit 1-1000
+  GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin|zeus), limit 1-1000
+  GET /snapshot.html?hours=    self-contained offline copy of the dashboard (download)
 Responses are gzip-compressed when the client sends Accept-Encoding: gzip.
 
 Serves the CSV written by rover_logger.py; it never talks to Bluetooth itself.
@@ -42,6 +43,7 @@ from zoneinfo import ZoneInfo
 
 from rover_logger import load_config_env
 import dashboard_data  # shared config.env loader (stdlib only)
+import restart_log
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 load_config_env(os.path.join(BASE, "config.env"))
@@ -132,6 +134,8 @@ BMS_CSV_PATH = os.path.abspath(os.path.expanduser(
 
 GARMIN_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("GARMIN_CSV_PATH") or os.path.join(_data_dir(), "garmin-1min.csv")))
+
+RESTARTS_CSV_PATH = restart_log.restarts_path(_data_dir())
 
 ZEUS_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("ZEUS_CSV_PATH") or os.path.join(_data_dir(), "zeus-1min.csv")))
@@ -235,6 +239,40 @@ RAW_DEFAULT_LIMIT = 100
 RAW_MAX_LIMIT = 1000
 
 
+SNAPSHOT_RAW_ROWS = 250  # newest rows per source embedded for the offline Raw Data tab
+
+
+def _paths() -> dict:
+    return {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
+            "restarts": RESTARTS_CSV_PATH}
+
+
+def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
+    """dashboard.html with the dashboard JSON (and raw rows) inlined; works offline via file://."""
+    with open(DASHBOARD_HTML, "r", encoding="utf-8") as f:
+        html = f.read()
+    data = dashboard_data.build(_paths(), hours_raw, ET)
+    raw = {}
+    for src in ("rover", "bms", "garmin", "zeus"):
+        r = read_raw(src, SNAPSHOT_RAW_ROWS)
+        raw[src] = r if r is not None else {"ok": False, "error": "csv not found"}
+    now = datetime.now(ET)
+    snap = {"captured_et": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "captured_iso": now.isoformat(timespec="seconds"),
+            "hours": data.get("hours"), "dashboard": data, "raw": raw}
+    payload = json.dumps(snap, separators=(",", ":"), ensure_ascii=False)
+    # Never let embedded text close the <script> element or start an HTML comment.
+    payload = payload.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    tag = "<script>window.__SNAPSHOT__=" + payload + ";</script>\n"
+    marker = "<script>\n(function(){"
+    if marker in html:
+        html = html.replace(marker, tag + marker, 1)
+    else:
+        html = html.replace("</body>", tag + "</body>", 1)
+    name = "rv-power-snapshot-" + now.strftime("%Y-%m-%d-%H%M") + "-ET.html"
+    return html.encode("utf-8"), name
+
+
 def read_raw(source: str, limit: int) -> dict | None:
     paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH}
     path = paths.get(source)
@@ -321,13 +359,23 @@ class RoverHandler(BaseHTTPRequestHandler):
             self._send_file(DASHBOARD_HTML, "text/html; charset=utf-8")
             return
 
+        if path == "/snapshot.html":
+            qs = parse_qs(parsed.query)
+            hours_raw = (qs.get("hours") or ["48"])[0]
+            try:
+                body, name = build_snapshot(hours_raw)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"snapshot error: {exc}"})
+                return
+            self._send_body(200, "text/html; charset=utf-8", body,
+                            {"Content-Disposition": f'attachment; filename="{name}"'})
+            return
+
         if path == "/api/dashboard":
             qs = parse_qs(parsed.query)
             hours_raw = (qs.get("hours") or ["48"])[0]
             try:
-                payload = dashboard_data.build(
-                    {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH,
-                     "zeus": ZEUS_CSV_PATH}, hours_raw, ET)
+                payload = dashboard_data.build(_paths(), hours_raw, ET)
             except Exception as exc:  # never take the API down over a dashboard error
                 self._send_json(500, {"ok": False, "error": f"dashboard error: {exc}"})
                 return
@@ -494,6 +542,14 @@ class RoverHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     server = RoverHTTPServer((HOST, PORT), RoverHandler)
+    def _log(msg: str) -> None:
+        print(f"[{datetime.now(ET).strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+    try:
+        restart_log.record_startup(_data_dir(), ET, os.path.join(BASE, "api.log"),
+                                   [CSV_PATH, BMS_CSV_PATH, GARMIN_CSV_PATH], log=_log)
+    except Exception as exc:
+        _log(f"restart log: not started: {exc}")
     now = datetime.now(ET).strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{now}] rover_api listening on http://{HOST}:{PORT} (csv={CSV_PATH})", flush=True)
     try:

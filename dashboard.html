@@ -17,7 +17,10 @@ main{max-width:1180px;margin:0 auto;padding:8px}
 .seg{display:inline-flex;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .seg button,.btn{border:0;background:#fff;padding:7px 11px;font:inherit;cursor:pointer;color:#1f4e79}
 .seg button+button{border-left:1px solid #e3e7ee}.seg button.on{background:#1f4e79;color:#fff}
-.btn{border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.08)}.btn.on{background:#2a9d8f;color:#fff}
+.btn{border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.08)}a.btn{text-decoration:none;display:inline-block}
+[hidden]{display:none!important}
+.snapnote{background:#fff4d6;border:1px solid #e0b84a;color:#5a4300;border-radius:8px;padding:6px 10px;margin:8px 0 0;font-size:13px;font-weight:600}
+.sleg .vm{display:inline-block;width:0;height:13px;border-left:2.5px dashed #c026d3;vertical-align:middle;margin:0 6px 0 2px}.btn.on{background:#2a9d8f;color:#fff}
 .tabs{display:flex;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:4px 0 8px;padding-bottom:2px}
 .tabs button{flex:0 0 auto;border:0;background:#fff;padding:8px 12px;border-radius:8px;font:inherit;color:#1f4e79;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.08);white-space:nowrap}
 .tabs button.on{background:#1f4e79;color:#fff}
@@ -46,6 +49,7 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
 </style></head><body>
 <header><h1>RV Power Logger</h1><small id="upd">loading…</small></header>
 <main>
+<div class="snapnote" id="snapnote" hidden></div>
 <div class="kpis">
  <div class="k"><h2>Solar · Rover <span class="age" id="ra"></span></h2><div class="big" id="rv">–</div><div class="sub" id="rs"></div></div>
  <div class="k"><h2>House Battery · BMS <span class="age" id="ba"></span></h2><div class="big" id="bv">–</div><div class="sub" id="bs"></div></div>
@@ -54,7 +58,7 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
 </div>
 <div class="bar">
  <div class="seg" id="rng"><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="48" class="on">48h</button><button data-h="168">7d</button><button data-h="all">All</button></div>
- <button class="btn" id="ref">Refresh</button><button class="btn" id="auto">Auto (60s)</button><span class="err" id="err"></span>
+ <button class="btn" id="ref">Refresh</button><button class="btn" id="auto">Auto (60s)</button><a class="btn" id="snap" href="/snapshot.html?hours=48" download>Save Snapshot</a><span class="err" id="err"></span>
 </div>
 <div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="alt">Alternator</button><button data-t="raw">Raw Data</button></div>
 <section id="v-solar">
@@ -84,7 +88,9 @@ var $=function(id){return document.getElementById(id)};
 var D=null,hours='48',tab='solar',timer=null,opts={pvw:false,bv:true,sub:true};
 var SKY={night:'#dfe3ec',twi:'#ece6f7',day:'#fff6e0'};
 var MODE={'Not Charging':'#9aa3ad','MPPT':'#2a9d8f','Boost':'#f0a020','Float':'#5b8def','Equalize':'#c77dff'};
-var EV={shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
+var RS='#c026d3';
+var SNAP=window.__SNAPSHOT__||null;
+var EV={logger_restart:RS,shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
 var F=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'});
 var FD=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'});
 var FH=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric'});
@@ -109,7 +115,7 @@ function kpis(){
   $('gs').innerHTML='Charger in '+n(g.ac_in_w)+' W · AC load '+n(g.ac_load_w)+' W<br>DC load '+n(g.dc_load_w==null?null:Math.abs(g.dc_load_w))+' W · limit '+n(g.limit_a)+' A';
   $('ga').textContent=age(g.age_s);$('ga').className='age'+(g.age_s>300?' stale':'')}
  altcard();
- $('upd').textContent='Updated '+FT.format(Date.now())+' ET';
+ $('upd').textContent=SNAP?('Snapshot '+FT.format(new Date(SNAP.captured_iso||SNAP.captured_et))+' ET'):'Updated '+FT.format(Date.now())+' ET';
 }
 function kw(w){return w==null?'–':Math.abs(w)>=1000?n(w/1000,2)+' kW':n(w)+' W'}
 function ago(s){if(s==null)return '';return s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'}
@@ -202,6 +208,11 @@ function draw(cv,panels,opt){
   if(p.shoreMarks){(D.events||[]).forEach(function(e){if(e.kind!=='shore_on'&&e.kind!=='shore_off')return;var x=X(e.t);c.save();c.setLineDash([4,3]);c.strokeStyle=EV[e.kind];c.lineWidth=1.2;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
     var lab=e.kind==='shore_on'?'Shore ON':'Shore OFF';c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
     c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,y+4,tw,15);c.strokeStyle=EV[e.kind];c.strokeRect(lx,y+4,tw,15);c.fillStyle=EV[e.kind];c.textAlign='left';c.fillText(lab,lx+4,y+12);c.font='11px -apple-system,sans-serif'})}
+  // logger / Pi restart markers (magenta dashed, label below the shore label row)
+  if(p.restartMarks){var placed=[];(D.restarts||[]).forEach(function(e){if(e.t<0||e.t>span)return;var x=X(e.t);c.save();c.setLineDash([2,3]);c.strokeStyle=RS;c.lineWidth=1.6;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
+    var lab=mob?'Restart':(e.reason==='api_restart'?'API restart':'Pi reboot')+(e.approx?' (approx.)':'');c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
+    var ly=y+22;while(placed.some(function(q){return q.ly===ly&&lx<q.x2+3&&lx+tw>q.x1-3})&&ly+18<yb-15)ly+=18;placed.push({x1:lx,x2:lx+tw,ly:ly});
+    c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,ly,tw,15);c.strokeStyle=RS;c.strokeRect(lx,ly,tw,15);c.fillStyle=RS;c.textAlign='left';c.fillText(lab,lx+4,ly+8);c.font='11px -apple-system,sans-serif'})}
   function line(s,src,Yf){if(!src||!src.t)return;var t=src.t,a=src[s.k],st=false;c.strokeStyle=s.col;c.lineWidth=s.w||1.6;if(s.dash)c.setLineDash(s.dash);c.beginPath();
    for(var i=0;i<t.length;i++){var val=a[i];if(val==null||(i>0&&t[i]-t[i-1]>Math.max(180,(D.downsampled?(D.t1-D.t0)/150:0)))){st=false;if(val==null)continue}
     var x=X(t[i]),yy=Yf(val);if(!st){c.moveTo(x,yy);st=true}else c.lineTo(x,yy)}
@@ -240,9 +251,9 @@ function near(src,k,o){if(!src)return null;var t=src.t,lo=0,hi=t.length-1;if(!t.
 function solar(){
  var cv=$('c1'),mob=cv.clientWidth<560,H=mob?250:330,r=D.rover||{},b=D.bms||{},g=D.garmin||{};
  var panels=[{h:H,left:[{src:r,k:'pv_v',col:'#1f6fd1',w:2.2},{src:b,k:'pack_v',col:'#7b4fc9',w:1.3,dash:[5,3],hide:!opts.bv}],
-   right:opts.pvw?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:null,shoreMarks:true,zero:true,dflt:[0,30],lc:'#1f6fd1',rc:'#e07b00',gap:opts.sub?8:0}];
+   right:opts.pvw?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:null,shoreMarks:true,restartMarks:true,zero:true,dflt:[0,30],lc:'#1f6fd1',rc:'#e07b00',gap:opts.sub?8:0}];
  if(opts.bv&&!opts.pvw){/* battery V shares left axis? no: pack ~53V */}
- if(opts.sub)panels.push({h:mob?110:140,title:'Power (W): battery net · shore',left:[{src:b,k:'power_w',col:'#d1495b',w:1.6},{src:g,k:'ac_input_w',col:'#2ea043',w:1.6}].concat(opts.pvw&&opts.bv?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:[]),zero:true,lc:'#555'});
+ if(opts.sub)panels.push({h:mob?110:140,title:'Power (W): battery net · shore',left:[{src:b,k:'power_w',col:'#d1495b',w:1.6},{src:g,k:'ac_input_w',col:'#2ea043',w:1.6}].concat(opts.pvw&&opts.bv?[{src:r,k:'pv_w',col:'#e07b00',w:1.4}]:[]),zero:true,restartMarks:true,lc:'#555'});
  cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
  // battery V needs its own scaling if overlaid: rescale pack to fit? Instead plot pack V on right axis unless PV W shown
  if(opts.bv){panels[0].left[1].hide=true;panels[0].right=(panels[0].right||[]).concat([{src:b,k:'pack_v',col:'#7b4fc9',w:1.3,dash:[5,3]}]);panels[0].rc='#7b4fc9';if(opts.pvw){panels[0].right[0].hide=true}}
@@ -257,6 +268,7 @@ function solarLegend(){
  if(pvwTop)h+=it('#e07b00','PV power (W)');
  if(opts.bv)h+=it('#7b4fc9','Pack voltage (V)',true);
  if(opts.sub){h+='<span><b>Lower panel:</b></span>'+it('#d1495b','Battery net (W)')+it('#2ea043','Shore AC in (W)');if(pvwLow)h+=it('#e07b00','PV power (W)')}
+ h+='<span><i class="vm"></i>Logger restart</span>';
  el.innerHTML=h;
 }
 function batt(){
@@ -300,6 +312,7 @@ function bind(cv){
   if(tab==='alt'){var zz=D.zeus;if(zz){var zc=near(zz,'alt_current_a',o);if(zc!=null)row('Zeus gross (approx.)',n(zc,1)+' A · '+n(near(zz,'alt_voltage_v',o),2)+' V · '+kw(near(zz,'alt_power_w',o)))}
    if(g)row('Engine RPM',n(near(g,'engine_rpm',o)))}
   if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
+  var tol=Math.max(180,(D.t1-D.t0)/120);(D.restarts||[]).forEach(function(e){if(Math.abs(e.t-o)<=tol)h+='<br><span style="color:#f0a0ff">↻ '+esc(e.text)+' · '+esc(e.label.replace(/^\w+, /,''))+'</span>'});
   tip.innerHTML=h;tip.style.display='block';
   var tx=pt.clientX+14,ty=pt.clientY+14;if(tx+tip.offsetWidth>innerWidth-4)tx=pt.clientX-tip.offsetWidth-10;if(ty+tip.offsetHeight>innerHeight-4)ty=pt.clientY-tip.offsetHeight-10;
   tip.style.left=Math.max(2,tx)+'px';tip.style.top=Math.max(2,ty)+'px';if(e.touches)e.preventDefault()}
@@ -310,18 +323,21 @@ function bind(cv){
 
 // ---------- raw ----------
 var rsrc='rover',rlim=100;
-function raw(){
- $('rinfo').textContent='loading…';
- fetch('/api/raw?source='+rsrc+'&limit='+rlim).then(function(r){return r.json()}).then(function(j){
+function rawTable(j){
   var t=$('rt');t.tHead.innerHTML='<tr>'+j.columns.map(function(c){return '<th>'+esc(c)+'</th>'}).join('')+'</tr>';
   t.tBodies[0].innerHTML=j.rows.map(function(r){return '<tr>'+r.map(function(v){return '<td>'+esc(v==null?'':v)+'</td>'}).join('')+'</tr>'}).join('');
-  $('rinfo').textContent=j.rows.length+' newest rows · '+j.total.toLocaleString()+' total'}).catch(function(e){$('rinfo').textContent='failed to load'})}
+  $('rinfo').textContent=j.rows.length+' newest rows · '+j.total.toLocaleString()+' total'+(SNAP?' · saved in snapshot':'')}
+function raw(){
+ if(SNAP){var j=SNAP.raw&&SNAP.raw[rsrc];if(!j||!j.ok){$('rinfo').textContent='not saved in this snapshot';$('rt').tHead.innerHTML='';$('rt').tBodies[0].innerHTML='';return}
+  rawTable({columns:j.columns,rows:j.rows.slice(0,rlim),total:j.total});return}
+ $('rinfo').textContent='loading…';
+ fetch('/api/raw?source='+rsrc+'&limit='+rlim).then(function(r){return r.json()}).then(rawTable).catch(function(e){$('rinfo').textContent='failed to load'})}
 
 function load(){
  $('err').textContent='';
  return fetch('/api/dashboard?hours='+hours).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){D=j;render()}).catch(function(e){$('err').textContent='Load failed: '+e.message})}
 
-$('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});load()};
+$('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});snapHref();load()};
 $('tabs').onclick=function(e){var b=e.target.closest('button');if(!b)return;tab=b.dataset.t;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});
  ['solar','batt','shore','quad','alt','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else render()};
 $('tog1').onchange=function(e){opts[e.target.dataset.o]=e.target.checked;render()};
@@ -332,6 +348,19 @@ $('rlim').onclick=function(e){var b=e.target.closest('button');if(!b)return;rlim
 var rsz;window.addEventListener('resize',function(){clearTimeout(rsz);rsz=setTimeout(render,120)});
 var hq=new URLSearchParams(location.hash.slice(1));if(hq.get('h')){hours=hq.get('h');[].forEach.call($('rng').children,function(x){x.classList.toggle('on',x.dataset.h===hours)})}
 var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','alt','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
-load();
+function snapHref(){var a=$('snap');if(a)a.href='/snapshot.html?hours='+encodeURIComponent(hours)}
+if(SNAP){
+ hours=String(SNAP.hours||(SNAP.dashboard&&SNAP.dashboard.hours)||'48');
+ ['ref','auto','snap'].forEach(function(id){var e=$(id);if(e)e.hidden=true});
+ $('rng').hidden=true;
+ var dl=document.querySelector('.dl');if(dl)dl.hidden=true;
+ var hl={'12':'12h','24':'24h','48':'48h','168':'7d','all':'All'}[hours]||hours+'h';
+ var cap=SNAP.captured_iso?new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(SNAP.captured_iso)):SNAP.captured_et;
+ var note=$('snapnote');note.hidden=false;note.textContent='Offline snapshot · '+hl+' · captured '+cap+' ET';
+ document.title='RV Power Logger · offline snapshot';
+ D=SNAP.dashboard;
+}
+snapHref();
+if(SNAP){render();if(tab==='raw')raw()}else load();
 })();
 </script></body></html>

@@ -512,6 +512,34 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                     add(t[i], "pv_drop", f"PV dropped to {b_:.1f} V (from {a_:.1f} V)")
                 elif a_ < 1 and b_ >= 5:
                     add(t[i], "pv_back", f"PV back to {b_:.1f} V")
+    # Logger / Pi restarts recorded in logger-restarts.csv (see restart_log.py).
+    restarts = []
+    if paths.get("restarts"):
+        try:
+            with open(paths["restarts"], "r", encoding="utf-8", newline="") as f:
+                for raw in csv.DictReader(f):
+                    try:
+                        t = int(datetime.strptime((raw.get("timestamp_et") or "").strip(),
+                                                  "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz).timestamp())
+                    except ValueError:
+                        continue
+                    reason = (raw.get("reason") or "").strip()
+                    source = (raw.get("source") or "").strip()
+                    if reason == "pi_reboot":
+                        text = "Logger restarted (Pi reboot" + (", approx.)" if source == "seed_gap" else ")")
+                    elif reason == "api_restart":
+                        text = "Logger API restarted"
+                    else:
+                        text = "Logger restarted"
+                    if t0 <= t <= max(t1, now):
+                        restarts.append({"t": t - t0, "reason": reason or "restart",
+                                         "approx": source == "seed_gap", "label": _fmt(tz, t), "text": text})
+                        ev.append({"t": t - t0, "ts": t, "kind": "logger_restart", "label": _fmt(tz, t),
+                                   "text": text})
+        except OSError:
+            pass
+    restarts.sort(key=lambda e: e["t"])
+    out["restarts"] = restarts
     ev.sort(key=lambda e: e["ts"])
     for e in ev:
         e.pop("ts")

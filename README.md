@@ -207,6 +207,37 @@ logged data are never committed.
 - All responses are gzip-compressed when the client sends `Accept-Encoding: gzip`.
 - Everything is read-only and the existing endpoints are unchanged.
 
+## Offline snapshot and logger restart markers (added 2026-12-25)
+
+- **Save Snapshot** button (next to Refresh and Auto (60s)) downloads
+  `GET /snapshot.html?hours=12|24|48|168|all` (the range currently selected). The response is a single
+  self-contained HTML file, `rv-power-snapshot-YYYY-MM-DD-HHMM-ET.html`
+  (`Content-Disposition: attachment`, gzip when accepted). It is `dashboard.html` with the
+  `/api/dashboard` JSON and the newest 250 raw rows of each log (rover, bms, garmin, zeus) inlined as
+  `window.__SNAPSHOT__`; every `<` in that JSON is escaped as `\u003c`, so embedded text can never close
+  the `<script>` element.
+- Opened offline (for example via `file://`), the snapshot makes no network requests. It shows the banner
+  `Offline snapshot · 48h · captured Dec 25, 2026, 3:40 PM ET`, hides Refresh, Auto (60s), Save Snapshot,
+  the time-range buttons and the live CSV/JSON links, and keeps every tab (including Raw Data, with its
+  source and 50/100/250-row switches), chart, toggle, crosshair tooltip and the detected events list.
+- **Logger / Pi restarts**: when `rover_api.py` starts it appends one row to
+  `<ROVER_DATA_DIR>/logger-restarts.csv` (`timestamp_et,reason,boot_id,uptime_s,source`; gitignored like
+  the other CSVs). A start within 5 minutes of boot is `pi_reboot` (timestamped at the boot time from
+  `/proc/stat`); a later start is `api_restart`. The Pi has no battery-backed clock, so right after a
+  boot its clock shows an old date until NTP sets it; the row is held until the clock is trustworthy
+  (NTP synchronized, or not behind the newest CSV row) and then written with the corrected time.
+  The API is started by the `@reboot` and `*/5` `ensure_rover_api.sh` cron entries, so no cron change
+  is needed.
+- The first start after this feature is installed creates `logger-restarts.csv` and seeds earlier
+  history: earlier API starts from the `rover_api listening` lines in `api.log`, earlier Pi boots from
+  those starts whose log line carries the unsynced boot clock (placed at the first logged sample after
+  the logging gap, marked approx.), and the current boot from `/proc/stat`.
+- `/api/dashboard` returns `restarts` and adds `kind: "logger_restart"` events. The Solar chart draws
+  each one as a magenta dashed vertical line on both panels, labelled `Pi reboot`, `Pi reboot (approx.)`
+  or `API restart`, with a `Logger restart` entry in the chart legend; the hover tooltip names a restart
+  when the crosshair is near it, and **Detected power events** lists
+  `Logger restarted (Pi reboot)`, `Logger restarted (Pi reboot, approx.)` or `Logger API restarted`.
+
 ## ARCO Zeus alternator logger (added 2026-12-23)
 
 - `zeus_logger.py`: strictly read-only 1-minute logger for the ARCO Zeus secondary-alternator
