@@ -3,12 +3,13 @@
 
 Also serves the Lithionics BMS log: GET /bms/latest and GET /bms/csv, and the
 Garmin EmpirBus power log: GET /garmin/latest and GET /garmin/csv, and the
-ARCO Zeus alternator log: GET /zeus/latest and GET /zeus/csv.
+ARCO Zeus alternator log: GET /zeus/latest and GET /zeus/csv, and the
+Victron Cerbo GX log: GET /cerbo/latest and GET /cerbo/csv.
 
 Dashboard (added for the lightweight web front end):
   GET /                      single-file HTML dashboard (dashboard.html)
   GET /api/dashboard?hours=  compact columnar JSON (12|24|48|168|all, default 48)
-  GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin|zeus), limit 1-1000
+  GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin|zeus|cerbo), limit 1-1000
   GET /snapshot.html?hours=    self-contained offline copy of the dashboard (download)
 Responses are gzip-compressed when the client sends Accept-Encoding: gzip.
 
@@ -25,6 +26,7 @@ auto-loaded, real environment variables take precedence):
   BMS_CSV_PATH     default: <ROVER_DATA_DIR>/bms-1min.csv
   GARMIN_CSV_PATH  default: <ROVER_DATA_DIR>/garmin-1min.csv
   ZEUS_CSV_PATH    default: <ROVER_DATA_DIR>/zeus-1min.csv
+  CERBO_CSV_PATH   default: <ROVER_DATA_DIR>/cerbo-1min.csv
 """
 
 from __future__ import annotations
@@ -139,6 +141,8 @@ RESTARTS_CSV_PATH = restart_log.restarts_path(_data_dir())
 
 ZEUS_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("ZEUS_CSV_PATH") or os.path.join(_data_dir(), "zeus-1min.csv")))
+CERBO_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("CERBO_CSV_PATH") or os.path.join(_data_dir(), "cerbo-1min.csv")))
 
 
 def _num(v: str):
@@ -234,6 +238,35 @@ def read_zeus_latest() -> dict | None:
     return out
 
 
+
+CERBO_TEXT_COLS = (
+    "timestamp_et", "relay1_label", "relay2_label", "relay2_function_name",
+    "vebus_state_name", "vebus_mode_name", "vebus_alarms", "bms_alarms", "system_state_name",
+)
+
+
+def read_cerbo_latest() -> dict | None:
+    """Last row of cerbo-1min.csv (written by cerbo_logger.py); never talks to the Cerbo."""
+    if not os.path.exists(CERBO_CSV_PATH):
+        return None
+    last = None
+    with open(CERBO_CSV_PATH, "r", encoding="utf-8", newline="") as f:
+        for raw in csv.DictReader(f):
+            if (raw.get("timestamp_et") or "").strip():
+                last = raw
+    if last is None:
+        return None
+    out: dict = {k: (v if k in CERBO_TEXT_COLS else _num(v)) for k, v in last.items() if k is not None}
+    try:
+        dt = datetime.strptime(out["timestamp_et"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ET)
+        out["timestamp_iso"] = dt.isoformat()
+        out["age_seconds"] = max(0, int((datetime.now(ET) - dt).total_seconds()))
+        out["stale"] = out["age_seconds"] > STALE_THRESHOLD_SECONDS
+    except (KeyError, ValueError):
+        pass
+    return out
+
+
 DASHBOARD_HTML = os.path.join(BASE, "dashboard.html")
 RAW_DEFAULT_LIMIT = 100
 RAW_MAX_LIMIT = 1000
@@ -244,7 +277,7 @@ SNAPSHOT_RAW_ROWS = 250  # newest rows per source embedded for the offline Raw D
 
 def _paths() -> dict:
     return {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
-            "restarts": RESTARTS_CSV_PATH}
+            "cerbo": CERBO_CSV_PATH, "restarts": RESTARTS_CSV_PATH}
 
 
 def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
@@ -253,7 +286,7 @@ def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
         html = f.read()
     data = dashboard_data.build(_paths(), hours_raw, ET)
     raw = {}
-    for src in ("rover", "bms", "garmin", "zeus"):
+    for src in ("rover", "bms", "garmin", "zeus", "cerbo"):
         r = read_raw(src, SNAPSHOT_RAW_ROWS)
         raw[src] = r if r is not None else {"ok": False, "error": "csv not found"}
     now = datetime.now(ET)
@@ -274,7 +307,8 @@ def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
 
 
 def read_raw(source: str, limit: int) -> dict | None:
-    paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH}
+    paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
+             "cerbo": CERBO_CSV_PATH}
     path = paths.get(source)
     if path is None:
         return None
@@ -392,7 +426,7 @@ class RoverHandler(BaseHTTPRequestHandler):
             limit = max(1, min(RAW_MAX_LIMIT, limit))
             payload = read_raw(source, limit)
             if payload is None:
-                self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin or zeus"})
+                self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin, zeus or cerbo"})
                 return
             self._send_json(200 if payload.get("ok") else 404, payload)
             return
@@ -527,6 +561,23 @@ class RoverHandler(BaseHTTPRequestHandler):
                 return
             self._send_file(ZEUS_CSV_PATH, "text/csv; charset=utf-8",
                             {"Content-Disposition": 'attachment; filename="zeus-1min.csv"'})
+            return
+
+
+        if path == "/cerbo/latest":
+            latest = read_cerbo_latest()
+            if latest is None:
+                self._send_json(503, {"ok": False, "error": "no Cerbo readings yet"})
+                return
+            self._send_json(200, {"ok": True, **latest})
+            return
+
+        if path == "/cerbo/csv":
+            if not os.path.exists(CERBO_CSV_PATH):
+                self._send_json(404, {"ok": False, "error": "csv not found"})
+                return
+            self._send_file(CERBO_CSV_PATH, "text/csv; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="cerbo-1min.csv"'})
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})

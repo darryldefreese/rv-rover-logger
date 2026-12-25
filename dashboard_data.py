@@ -1,7 +1,8 @@
 """Read-only dashboard data builder for rover_api.py.
 
 Reads the 1-minute CSV logs written by rover_logger.py, bms_logger.py,
-garmin_logger.py and zeus_logger.py (ARCO Zeus alternator regulator) and builds the compact columnar JSON served at
+garmin_logger.py, zeus_logger.py (ARCO Zeus alternator regulator) and cerbo_logger.py
+(Victron Cerbo GX, read-only) and builds the compact columnar JSON served at
 /api/dashboard. Never writes anything and never talks to any device.
 """
 from __future__ import annotations
@@ -29,6 +30,27 @@ GARMIN_COLS = {"shore_connected": "shore_connected", "shore_v": "shore_v", "shor
 ZEUS_COLS = {"alt_current_a": "alt_current_a", "alt_voltage_v": "alt_voltage_v",
              "alt_power_w": "alt_power_w", "setpoint_v": "setpoint_v", "limit_pct": "limit_pct",
              "raw_u16_a": "raw_u16_a", "raw_temp_b5": "raw_temp_b5", "rssi": "rssi"}
+CERBO_COLS = {
+    "relay1_state": "relay1_state", "relay2_state": "relay2_state",
+    "relay2_function": "relay2_function",
+    "vebus_state": "vebus_state", "vebus_mode": "vebus_mode",
+    "ac_in_p": "ac_in_p", "ac_out_p": "ac_out_p",
+    "ac_in_v": "ac_in_v", "ac_out_v": "ac_out_v",
+    "bms_cvl_v": "bms_cvl_v", "bms_ccl_a": "bms_ccl_a", "bms_dcl_a": "bms_dcl_a",
+    "bms_allow_to_charge": "bms_allow_to_charge",
+    "bms_allow_to_discharge": "bms_allow_to_discharge",
+    "vebus_alarm_active": "vebus_alarm_active", "bms_alarm_active": "bms_alarm_active",
+    "system_charge_disabled": "system_charge_disabled",
+    "bms_soc_pct": "bms_soc_pct", "bms_v": "bms_v", "bms_a": "bms_a",
+    "relay1_label": "relay1_label", "relay2_label": "relay2_label",
+    "relay2_function_name": "relay2_function_name",
+    "vebus_state_name": "vebus_state_name", "vebus_mode_name": "vebus_mode_name",
+    "vebus_alarms": "vebus_alarms", "bms_alarms": "bms_alarms",
+    "system_state_name": "system_state_name",
+}
+CERBO_TEXT = ("relay1_label", "relay2_label", "relay2_function_name", "vebus_state_name",
+              "vebus_mode_name", "vebus_alarms", "bms_alarms", "system_state_name")
+TEXT_KEEP = {"status_hex", *CERBO_TEXT}
 ZEUS_GAP_S = 150     # Zeus rows exist only while the engine runs; break lines between runs
 RPM_SCALED_MIN = 50000  # Garmin raw RPM at/above this is rpm x 1000
 STATE_NAMES = {0: "Not Charging", 1: "Constant Current", 2: "MPPT", 3: "Equalize", 4: "Boost",
@@ -36,7 +58,12 @@ STATE_NAMES = {0: "Not Charging", 1: "Constant Current", 2: "MPPT", 3: "Equalize
 DECIMALS = {"soc_pct": 0, "house_soc_pct": 0, "pv_w": 0, "power_w": 0, "shore_w": 0, "ac_input_w": 0,
             "ac_load_w": 0, "dc_load_w": 0, "house_power_w": 0, "state_code": 0, "shore_connected": 0,
             "inverting": 0, "engine_rpm": 0, "alt_power_w": 0, "raw_u16_a": 0,
-            "raw_temp_b5": 0, "rssi": 0, "limit_pct": 0}
+            "raw_temp_b5": 0, "rssi": 0, "limit_pct": 0,
+            "relay1_state": 0, "relay2_state": 0, "relay2_function": 0,
+            "vebus_state": 0, "vebus_mode": 0, "ac_in_p": 0, "ac_out_p": 0,
+            "bms_allow_to_charge": 0, "bms_allow_to_discharge": 0,
+            "vebus_alarm_active": 0, "bms_alarm_active": 0, "system_charge_disabled": 0,
+            "bms_soc_pct": 0}
 
 
 def _f(v):
@@ -94,7 +121,7 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
         out["t"].append(t)
         out["ts_et"].append(datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M:%S"))
         for name, col in cols.items():
-            out[name].append((raw.get(col) or "").strip() or None if name == "status_hex"
+            out[name].append((raw.get(col) or "").strip() or None if name in TEXT_KEEP
                             else _f(raw.get(col)))
     if "engine_rpm" in cols:
         out["engine_rpm"] = [v / 1000.0 if v is not None and v >= RPM_SCALED_MIN else v
@@ -386,8 +413,9 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
     bm = load(paths["bms"], BMS_COLS, tz)
     gm = load(paths["garmin"], GARMIN_COLS, tz)
     ze = load(paths["zeus"], ZEUS_COLS, tz) if paths.get("zeus") else {"t": []}
-    starts = [s["t"][0] for s in (rv, bm, gm) if s.get("t")]
-    ends = [s["t"][-1] for s in (rv, bm, gm) if s.get("t")]
+    ce = load(paths["cerbo"], CERBO_COLS, tz) if paths.get("cerbo") else {"t": []}
+    starts = [s["t"][0] for s in (rv, bm, gm, ze, ce) if s.get("t")]
+    ends = [s["t"][-1] for s in (rv, bm, gm, ze, ce) if s.get("t")]
     t1 = max(ends + [now - 86400 * 3650]) + 60
     h = (hours_raw or "48").strip().lower()
     if h == "all":
@@ -448,6 +476,16 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
         a, z = _win(gm, t0 - 60, t1)
         out["shore"] = [[s - t0, e - t0, None if v is None else int(v)]
                         for s, e, v in _segments(gm["t"], gm["shore_connected"], a, z)]
+    if ce.get("t"):
+        out["cerbo"] = pack(ce, [
+            "relay1_state", "relay2_state", "vebus_state", "vebus_mode",
+            "ac_in_p", "ac_out_p", "ac_in_v", "ac_out_v",
+            "bms_cvl_v", "bms_ccl_a", "bms_dcl_a",
+            "bms_allow_to_charge", "bms_allow_to_discharge",
+            "vebus_alarm_active", "bms_alarm_active", "system_charge_disabled",
+            "bms_soc_pct", "bms_v",
+        ], ("relay2_state", "vebus_state", "vebus_mode", "vebus_alarm_active",
+            "bms_alarm_active", "bms_allow_to_charge"))
     out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
 
     # ---- events -------------------------------------------------------
@@ -512,6 +550,57 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                     add(t[i], "pv_drop", f"PV dropped to {b_:.1f} V (from {a_:.1f} V)")
                 elif a_ < 1 and b_ >= 5:
                     add(t[i], "pv_back", f"PV back to {b_:.1f} V")
+    if ce.get("t"):
+        t = ce["t"]
+        def _lab(i, key, fallback):
+            v = ce.get(key, [None] * len(t))[i]
+            return v if v else fallback
+        r2 = ce["relay2_state"]
+        for i in range(1, len(t)):
+            if r2[i] is None or r2[i - 1] is None or r2[i] == r2[i - 1]:
+                continue
+            if t[i] - t[i - 1] > GAP_S * 4:
+                continue
+            lab = _lab(i, "relay2_label", "Closed" if r2[i] == 1 else "Open")
+            add(t[i], "relay2_closed" if r2[i] == 1 else "relay2_open",
+                f"Cerbo Relay 2 {lab}")
+        for key, kind, title in (
+            ("vebus_state", "vebus_state", "MultiPlus-II state"),
+            ("vebus_mode", "vebus_mode", "MultiPlus-II mode"),
+        ):
+            v = ce[key]
+            namek = "vebus_state_name" if key == "vebus_state" else "vebus_mode_name"
+            for i in range(1, len(t)):
+                if v[i] is None or v[i - 1] is None or v[i] == v[i - 1]:
+                    continue
+                if t[i] - t[i - 1] > GAP_S * 4:
+                    continue
+                prev = _lab(i - 1, namek, str(int(v[i - 1])))
+                cur = _lab(i, namek, str(int(v[i])))
+                add(t[i], kind, f"{title} {prev} → {cur}")
+        for key, namek, kind, title in (
+            ("vebus_alarm_active", "vebus_alarms", "vebus_alarm", "MultiPlus-II alarm"),
+            ("bms_alarm_active", "bms_alarms", "bms_alarm", "Cerbo BMS alarm"),
+        ):
+            v = ce[key]
+            for i in range(1, len(t)):
+                if v[i] is None or v[i - 1] is None or v[i] == v[i - 1]:
+                    continue
+                if t[i] - t[i - 1] > GAP_S * 4:
+                    continue
+                if v[i] == 1:
+                    detail = _lab(i, namek, "")
+                    add(t[i], kind, f"{title} active" + (f" ({detail})" if detail else ""))
+                else:
+                    add(t[i], kind + "_clear", f"{title} cleared")
+        ac = ce["bms_allow_to_charge"]
+        for i in range(1, len(t)):
+            if ac[i] is None or ac[i - 1] is None or ac[i] == ac[i - 1]:
+                continue
+            if t[i] - t[i - 1] > GAP_S * 4:
+                continue
+            add(t[i], "allow_charge", "BMS Allow-to-Charge " + ("yes" if ac[i] == 1 else "no"))
+
     # Logger / Pi restarts recorded in logger-restarts.csv (see restart_log.py).
     restarts = []
     if paths.get("restarts"):
@@ -568,8 +657,32 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                           "ac_in_w": gm["ac_input_w"][i], "ac_load_w": gm["ac_load_w"][i],
                           "dc_load_w": gm["dc_load_w"][i], "limit_a": gm["shore_limit_a"][i],
                           "inverting": gm["inverting"][i]}
+    if ce.get("t"):
+        i = len(ce["t"]) - 1
+        def cv(name):
+            arr = ce.get(name)
+            return None if not arr else arr[i]
+        live["cerbo"] = {
+            "ts": ce["ts_et"][i], "age_s": max(0, now - ce["t"][i]),
+            "relay1_state": cv("relay1_state"), "relay1_label": cv("relay1_label"),
+            "relay2_state": cv("relay2_state"), "relay2_label": cv("relay2_label"),
+            "relay2_function": cv("relay2_function"),
+            "relay2_function_name": cv("relay2_function_name"),
+            "vebus_state": cv("vebus_state"), "vebus_state_name": cv("vebus_state_name"),
+            "vebus_mode": cv("vebus_mode"), "vebus_mode_name": cv("vebus_mode_name"),
+            "ac_in_p": cv("ac_in_p"), "ac_out_p": cv("ac_out_p"),
+            "ac_in_v": cv("ac_in_v"), "ac_out_v": cv("ac_out_v"),
+            "bms_cvl_v": cv("bms_cvl_v"), "bms_ccl_a": cv("bms_ccl_a"), "bms_dcl_a": cv("bms_dcl_a"),
+            "bms_allow_to_charge": cv("bms_allow_to_charge"),
+            "bms_allow_to_discharge": cv("bms_allow_to_discharge"),
+            "vebus_alarm_active": cv("vebus_alarm_active"), "vebus_alarms": cv("vebus_alarms"),
+            "bms_alarm_active": cv("bms_alarm_active"), "bms_alarms": cv("bms_alarms"),
+            "system_charge_disabled": cv("system_charge_disabled"),
+            "bms_soc_pct": cv("bms_soc_pct"), "bms_v": cv("bms_v"), "bms_a": cv("bms_a"),
+            "system_state_name": cv("system_state_name"),
+        }
     out["live"] = live
     out["alternator"] = alternator_summary(gm, bm, ze, now, tz)
     out["coverage"] = {k: ([s["ts_et"][0], s["ts_et"][-1]] if s.get("t") else None)
-                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze))}
+                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze), ("cerbo", ce))}
     return out

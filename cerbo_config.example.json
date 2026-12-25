@@ -1,0 +1,6 @@
+{
+  "host": "192.168.2.143",
+  "username": "remoteconsole",
+  "password": "REPLACE_WITH_GX_PASSWORD",
+  "portal_id": "REPLACE_WITH_VRM_PORTAL_ID"
+}

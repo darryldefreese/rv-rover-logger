@@ -275,3 +275,29 @@ logged data are never committed.
   solar charging current is now treated as 0 A instead of leaving the net current unknown, which
   previously suppressed the Alternator / Aux Charging Online/Offline notifications. The alert text
   notes "0.0 A (Rover unavailable)" in that case.
+
+
+## Victron Cerbo GX logger (added 2026-12-25)
+
+- `cerbo_logger.py`: strictly read-only 1-minute logger for the Cerbo GX. It logs in to the
+  existing HTTPS console (`POST /auth/login.php`, user `remoteconsole`) and opens
+  `wss://<cerbo>/websocket-mqtt`. It subscribes to `N/<portal>/#` and may publish only the
+  standard read keepalive `R/<portal>/keepalive`. It never publishes a `W/` write topic and
+  never changes Cerbo settings, relays, or the MultiPlus.
+- Credentials are read from the gitignored local file `cerbo_config.json` (mode 600) or from
+  `CERBO_PASSWORD` / `CERBO_PORTAL_ID`. Copy `cerbo_config.example.json` and fill in the real
+  values on the Pi only. The session cookie is cached in gitignored `cerbo_session.json`
+  (mode 600) and refreshed by logging in again if the websocket handshake is rejected.
+- Output: `cerbo-1min.csv`. It is LAN-only, so cron runs it without the Bluetooth lock:
+  `* * * * * /usr/bin/flock -n /tmp/cerbo-logger.lock /usr/bin/timeout 20 /usr/bin/python3 /home/robbie/bt2-read/cerbo_logger.py >> /home/robbie/bt2-read/cerbo_logger.log 2>&1`
+- Logged values include Cerbo Relay 1 and Relay 2 state (Victron: 1 = Closed, 0 = Open),
+  Relay 2 function, MultiPlus-II state/mode, AC input/output, DC, alarms, and the Lithionics
+  BMS limits CVL / CCL / DCL. `Io/AllowToCharge` is stored when the BMS publishes it; this
+  coach's Lithionics RV-C battery did not publish that path.
+- API additions (GET only): `/cerbo/latest`, `/cerbo/csv`, `/api/raw?source=cerbo`.
+  `/api/dashboard` includes `cerbo` series, `live.cerbo`, and events for Relay 2 open/close,
+  MultiPlus state/mode changes, and MultiPlus/BMS alarm changes. Offline snapshots embed the
+  Cerbo raw rows too.
+- Dashboard: the Solar card shows a Relay 2 pill (`Relay 2: Closed` or `Relay 2: OPEN`).
+  A **Victron · Cerbo** tab shows the summary and charts MultiPlus AC in/out W, BMS CCL/CVL,
+  and the Relay 2 state. **Raw Data** has a Cerbo source.

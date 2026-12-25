@@ -22,3 +22,7 @@ ntfy_config.json
 power_alerts_state.json
 .power_alerts.lock
 .power_alerts_state.*
+
+# Cerbo GX local login (never commit)
+cerbo_config.json
+cerbo_session.json

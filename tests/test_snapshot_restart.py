@@ -194,7 +194,7 @@ class SnapshotEndpointTests(unittest.TestCase):
         self.assertEqual(snap["hours"], 24)
         self.assertEqual(snap["dashboard"]["hours"], 24)
         self.assertEqual(snap["raw"]["rover"]["rows"][0][6], "</script><script>alert(1)</script>")
-        self.assertEqual(set(snap["raw"]), {"rover", "bms", "garmin", "zeus"})
+        self.assertEqual(set(snap["raw"]), {"rover", "bms", "garmin", "zeus", "cerbo"})
         self.assertIn("captured_iso", snap)
         # Only the injected data script plus the dashboard script.
         self.assertEqual(html.count("</script>"), 2)
