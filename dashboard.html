@@ -66,7 +66,7 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
   <div class="togs" id="tog1"><label><input type="checkbox" data-o="pvw"> <i class="sw" style="background:#e07b00"></i>PV power (W)</label><label><input type="checkbox" data-o="bv" checked> <i class="sw" style="background:#7b4fc9"></i>Battery V</label><label><input type="checkbox" data-o="sub" checked> Power strip (battery W, shore W)</label></div>
   <div class="leg sleg" id="sleg" aria-label="Solar chart line colors"></div>
   <canvas id="c1"></canvas>
-  <div class="leg"><span><i style="background:#dfe3ec"></i>Night</span><span><i style="background:#ece6f7"></i>Twilight</span><span><i style="background:#fff6e0"></i>Daylight</span><span><i style="background:#9aa3ad"></i>Not Charging</span><span><i style="background:#2a9d8f"></i>MPPT</span><span><i style="background:#f0a020"></i>Boost</span><span><i style="background:#5b8def"></i>Float</span><span><i style="background:rgba(46,160,67,.22);border:1px solid #2ea043"></i>Shore on</span><span><i class="sw" style="background:#1f6fd1;height:3px"></i>PV V</span></div>
+  <div class="leg"><span><i style="background:#dfe3ec"></i>Night</span><span><i style="background:#ece6f7"></i>Twilight</span><span><i style="background:#fff6e0"></i>Daylight</span><span><i style="background:#9aa3ad"></i>Not Charging</span><span><i style="background:#2a9d8f"></i>MPPT</span><span><i style="background:#f0a020"></i>Boost</span><span><i style="background:#5b8def"></i>Float</span><span><i class="sw" style="background:#1f6fd1;height:3px"></i>PV V</span></div>
  </div>
  <div class="card"><h3>Detected power events</h3><ul class="ev" id="evl"></ul></div>
 </section>
@@ -231,8 +231,6 @@ function draw(cv,panels,opt){
   var h=p.h,yb=y+h;p.y0=y;p.y1=yb;
   // sky
   (D.sky||[]).forEach(function(s){c.fillStyle=SKY[s[2]]||'#fff';c.fillRect(X(s[0]),y,X(s[1])-X(s[0]),h)});
-  // shore on band
-  (D.shore||[]).forEach(function(s){if(s[2]===1){c.fillStyle='rgba(46,160,67,.16)';var a=X(Math.max(s[0],0)),b=X(Math.min(s[1],span));c.fillRect(a,y,b-a,h);c.fillStyle='rgba(46,160,67,.8)';c.fillRect(a,y,b-a,2)}});
   var A=axis(p.left.map(function(s){return s.hide||!s.src?null:s.src[s.k]}),p.zero,p.dflt||[0,1]);
   var Y=function(v){return yb-(v-A.lo)/(A.hi-A.lo)*h};
   var B=null,Y2=null;
