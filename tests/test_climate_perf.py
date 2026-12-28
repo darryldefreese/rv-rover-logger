@@ -275,6 +275,60 @@ class DashboardApiTests(unittest.TestCase):
         self.assertEqual(len(j["rows"]), 3)
 
 
+class ClimateMarkerTests(unittest.TestCase):
+    def series(self):
+        base = 1_000_000
+        t = [base + 60 * i for i in range(8)]
+        return {
+            "t": t,
+            "hvac_mode": ["off", "cool", "cool", "heat", "off", "off", "off", "off"],
+            "timberline_mode": ["off", "off", "diesel", "diesel", "both", "off", "off", "off"],
+            "timberline_zone1": [0, 0, 1, 1, 1, 0, 0, 0],
+            "timberline_hot_water": [0, 0, 0, 1, 1, 1, 0, 0],
+            "ac_fan_speed": ["off", "auto", "low", "low", "off", "off", "off", "off"],
+            "maxxair_on": [0, 0, 0, 0, 1, 1, 0, 0],
+            "maxxair_speed": ["off", "off", "off", "off", "low", "high", "off", "off"],
+        }
+
+    def test_marker_labels_and_groups(self):
+        cl = self.series()
+        marks = dashboard_data.climate_markers(cl, cl["t"][0], cl["t"][-1])
+        got = [(m[0] // 60, m[1], m[2]) for m in marks]
+        self.assertIn((1, "ac", "A/C Cool"), got)
+        self.assertIn((1, "ac_fan", "A/C Fan Auto"), got)
+        self.assertIn((2, "ac_fan", "A/C Fan Low"), got)
+        self.assertIn((2, "timberline", "Timberline On (Diesel)"), got)
+        self.assertIn((2, "timberline", "Zone Heat On"), got)
+        self.assertIn((3, "heat", "Heat On"), got)
+        self.assertIn((3, "timberline", "Hot Water On"), got)
+        self.assertIn((4, "heat", "Heat Off"), got)
+        self.assertIn((4, "timberline", "Timberline Diesel + Electric"), got)
+        self.assertIn((4, "maxxair", "MaxxAir Low"), got)
+        self.assertIn((5, "timberline", "Timberline Off"), got)
+        self.assertIn((5, "timberline", "Zone Heat Off"), got)
+        self.assertIn((5, "maxxair", "MaxxAir High"), got)
+        self.assertIn((6, "timberline", "Hot Water Off"), got)
+        self.assertIn((6, "maxxair", "MaxxAir Off"), got)
+        offsets = [m[0] for m in marks]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_markers_respect_window_and_gaps(self):
+        cl = self.series()
+        marks = dashboard_data.climate_markers(cl, cl["t"][3], cl["t"][4])
+        self.assertTrue(marks)
+        self.assertTrue(all(0 <= m[0] <= cl["t"][4] - cl["t"][3] for m in marks))
+        self.assertFalse(any(m[2] == "A/C Cool" for m in marks))
+        gap = self.series()
+        gap["t"] = [gap["t"][0] + i * 3600 for i in range(8)]  # hourly rows: gaps exceed limit
+        self.assertEqual(dashboard_data.climate_markers(gap, 0, 10**12), [])
+
+    def test_dashboard_html_draws_climate_markers(self):
+        html = open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8").read()
+        self.assertIn("p.climateMarks", html)
+        self.assertIn("climateMarks:true", html)
+        self.assertIn("D.climate_markers", html)
+
+
 class LabelTests(unittest.TestCase):
     def test_rover_mode_label_drawn_on_mobile_and_margin_fits(self):
         html = open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8").read()

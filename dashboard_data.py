@@ -510,6 +510,72 @@ def _text_segments(t, vals, a, z, gap=GAP_S):
     return segs
 
 
+def climate_markers(cl: dict, t0: int, t1: int) -> list:
+    """State-change markers for the Climate chart: [offset, group, text].
+
+    group is one of ac, heat, timberline, ac_fan, maxxair (used for marker color).
+    """
+    out = []
+    t = cl.get("t") or []
+
+    def emit(ts, group, text):
+        if t0 <= ts <= t1:
+            out.append([ts - t0, group, text])
+
+    def changed(i, key):
+        v = cl.get(key) or []
+        if i >= len(v) or v[i] is None or v[i - 1] is None or v[i] == v[i - 1]:
+            return False
+        return t[i] - t[i - 1] <= GAP_S * 4
+
+    tb_names = {"diesel": "Diesel", "electric": "Electric", "both": "Diesel + Electric"}
+    fan_names = {"off": "Off", "low": "Low", "high": "High", "auto": "Auto"}
+    mx_names = {"off": "Off", "low": "Low", "medium": "Medium", "high": "High"}
+    for i in range(1, len(t)):
+        if changed(i, "hvac_mode"):
+            prev, cur = cl["hvac_mode"][i - 1], cl["hvac_mode"][i]
+            if cur == "cool":
+                emit(t[i], "ac", "A/C Cool")
+            elif cur == "heat":
+                emit(t[i], "heat", "Heat On")
+            elif cur == "dry":
+                emit(t[i], "ac", "A/C Dry")
+            elif cur == "fan":
+                emit(t[i], "ac", "A/C Fan Only")
+            elif cur == "off":
+                emit(t[i], "heat" if prev == "heat" else "ac", "Heat Off" if prev == "heat" else "A/C Off")
+            else:
+                emit(t[i], "ac", "A/C " + str(cur))
+        if changed(i, "timberline_mode"):
+            prev, cur = cl["timberline_mode"][i - 1], cl["timberline_mode"][i]
+            if cur == "off":
+                emit(t[i], "timberline", "Timberline Off")
+            elif prev == "off":
+                emit(t[i], "timberline", "Timberline On" + (f" ({tb_names[cur]})" if cur in tb_names else ""))
+            else:
+                emit(t[i], "timberline", "Timberline " + tb_names.get(cur, str(cur)))
+        if changed(i, "timberline_zone1"):
+            emit(t[i], "timberline", "Zone Heat On" if cl["timberline_zone1"][i] == 1 else "Zone Heat Off")
+        if changed(i, "timberline_hot_water"):
+            emit(t[i], "timberline", "Hot Water On" if cl["timberline_hot_water"][i] == 1 else "Hot Water Off")
+        if changed(i, "ac_fan_speed"):
+            cur = cl["ac_fan_speed"][i]
+            emit(t[i], "ac_fan", "A/C Fan " + fan_names.get(cur, str(cur)))
+        mx_speed = changed(i, "maxxair_speed")
+        mx_on = changed(i, "maxxair_on")
+        if mx_speed or mx_on:
+            speed = (cl.get("maxxair_speed") or [None] * len(t))[i]
+            on = (cl.get("maxxair_on") or [None] * len(t))[i]
+            if speed == "off" or (speed in (None, "") and on == 0):
+                emit(t[i], "maxxair", "MaxxAir Off")
+            elif speed in mx_names:
+                emit(t[i], "maxxair", "MaxxAir " + mx_names[speed])
+            else:
+                emit(t[i], "maxxair", "MaxxAir On")
+    out.sort(key=lambda m: m[0])
+    return out
+
+
 def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | None = None) -> dict:
     now = int(datetime.now(tz).timestamp())
     rv = load(paths["rover"], ROVER_COLS, tz)
@@ -617,6 +683,7 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
             key: [[s0 - t0, e0 - t0, v] for s0, e0, v in _text_segments(cl["t"], cl[key], a, z)]
             for key in ("hvac_mode", "timberline_mode", "ac_fan_speed", "maxxair_speed")
         }
+        out["climate_markers"] = climate_markers(cl, t0, t1)
     out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
 
     # ---- events -------------------------------------------------------
@@ -750,6 +817,14 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                 prev = names.get(v[i - 1], v[i - 1])
                 cur = names.get(v[i], v[i])
                 add(t[i], kind, f"{titles[key]} {prev} → {cur}")
+        for key, title in (("timberline_zone1", "Timberline zone heat"), ("timberline_hot_water", "Hot water priority")):
+            v = cl[key]
+            for i in range(1, len(t)):
+                if v[i] is None or v[i - 1] is None or v[i] == v[i - 1]:
+                    continue
+                if t[i] - t[i - 1] > GAP_S * 4:
+                    continue
+                add(t[i], "timberline", f"{title} " + ("on" if v[i] == 1 else "off"))
 
     # Logger / Pi restarts recorded in logger-restarts.csv (see restart_log.py).
     restarts = []
@@ -845,8 +920,8 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
     if tab and tab in TAB_SECTIONS:
         keep = TAB_SECTIONS[tab]
         for key in ("rover", "bms", "garmin", "zeus", "cerbo", "modes", "shore", "climate",
-                    "climate_modes"):
-            if key == "climate_modes":
+                    "climate_modes", "climate_markers"):
+            if key in ("climate_modes", "climate_markers"):
                 if "climate" not in keep:
                     out.pop(key, None)
                 continue
