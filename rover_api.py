@@ -143,6 +143,8 @@ ZEUS_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("ZEUS_CSV_PATH") or os.path.join(_data_dir(), "zeus-1min.csv")))
 CERBO_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("CERBO_CSV_PATH") or os.path.join(_data_dir(), "cerbo-1min.csv")))
+CLIMATE_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("CLIMATE_CSV_PATH") or os.path.join(_data_dir(), "climate-1min.csv")))
 
 
 def _num(v: str):
@@ -277,7 +279,8 @@ SNAPSHOT_RAW_ROWS = 250  # newest rows per source embedded for the offline Raw D
 
 def _paths() -> dict:
     return {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
-            "cerbo": CERBO_CSV_PATH, "restarts": RESTARTS_CSV_PATH}
+            "cerbo": CERBO_CSV_PATH, "restarts": RESTARTS_CSV_PATH,
+            "climate": CLIMATE_CSV_PATH}
 
 
 def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
@@ -286,7 +289,7 @@ def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
         html = f.read()
     data = dashboard_data.build(_paths(), hours_raw, ET)
     raw = {}
-    for src in ("rover", "bms", "garmin", "zeus", "cerbo"):
+    for src in ("rover", "bms", "garmin", "zeus", "cerbo", "climate"):
         r = read_raw(src, SNAPSHOT_RAW_ROWS)
         raw[src] = r if r is not None else {"ok": False, "error": "csv not found"}
     now = datetime.now(ET)
@@ -308,7 +311,7 @@ def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
 
 def read_raw(source: str, limit: int) -> dict | None:
     paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
-             "cerbo": CERBO_CSV_PATH}
+             "cerbo": CERBO_CSV_PATH, "climate": CLIMATE_CSV_PATH}
     path = paths.get(source)
     if path is None:
         return None
@@ -408,8 +411,18 @@ class RoverHandler(BaseHTTPRequestHandler):
         if path == "/api/dashboard":
             qs = parse_qs(parsed.query)
             hours_raw = (qs.get("hours") or ["48"])[0]
+            tab = (qs.get("tab") or [""])[0].strip().lower() or None
+            if tab in ("all", "full"):
+                tab = None
+            since = None
+            since_raw = (qs.get("since") or [""])[0].strip()
+            if since_raw:
+                try:
+                    since = int(float(since_raw))
+                except ValueError:
+                    since = None
             try:
-                payload = dashboard_data.build(_paths(), hours_raw, ET)
+                payload = dashboard_data.build(_paths(), hours_raw, ET, tab=tab, since=since)
             except Exception as exc:  # never take the API down over a dashboard error
                 self._send_json(500, {"ok": False, "error": f"dashboard error: {exc}"})
                 return
@@ -426,7 +439,7 @@ class RoverHandler(BaseHTTPRequestHandler):
             limit = max(1, min(RAW_MAX_LIMIT, limit))
             payload = read_raw(source, limit)
             if payload is None:
-                self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin, zeus or cerbo"})
+                self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin, zeus, cerbo or climate"})
                 return
             self._send_json(200 if payload.get("ok") else 404, payload)
             return

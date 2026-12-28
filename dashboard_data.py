@@ -79,42 +79,68 @@ def _f(v):
 _cache: dict[str, tuple] = {}
 
 
-def load(path: str, cols: dict[str, str], tz) -> dict:
-    """Return {'t': [...unix], 'name': [...values]} sorted by time, cached by mtime/size."""
+def _parse_line(line: str, header: list[str]) -> dict | None:
     try:
-        st = os.stat(path)
-    except OSError:
-        return {"t": []}
-    key = (st.st_mtime_ns, st.st_size)
-    hit = _cache.get(path)
-    if hit and hit[0] == key:
-        return hit[1]
+        vals = next(csv.reader([line]))
+    except (csv.Error, StopIteration):
+        return None
+    if not vals:
+        return None
+    return {h: (vals[i] if i < len(vals) else "") for i, h in enumerate(header)}
+
+
+def _read_records(path: str, start: int, header: list[str] | None):
+    """Read complete lines from byte offset start. Returns (records, header, new_offset).
+
+    A trailing partial line (writer still appending) is left for the next call.
+    """
     recs = []
-    try:
-        with open(path, "r", encoding="utf-8", newline="") as f:
-            for raw in csv.DictReader(f):
-                try:
-                    dt = datetime.strptime((raw.get("timestamp_et") or "").strip(),
-                                           "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
-                except ValueError:
-                    continue
-                recs.append((int(dt.timestamp()), raw))
-    except OSError:
-        return {"t": []}
+    with open(path, "rb") as f:
+        f.seek(start)
+        data = f.read()
+    cut = data.rfind(b"\n")
+    if cut < 0:
+        return recs, header, start
+    complete = data[:cut + 1]
+    offset = start + len(complete)
+    text = complete.decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if header is None:
+            header = next(csv.reader([line]))
+            header = [h.strip() for h in header]
+            continue
+        raw = _parse_line(line, header)
+        if raw is None:
+            continue
+        try:
+            dt = datetime.strptime((raw.get("timestamp_et") or "").strip(),
+                                   "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        recs.append((dt, raw))
+    return recs, header, offset
+
+
+def _build_series(recs: list, cols: dict[str, str], tz) -> dict:
+    stamped = []
+    for dt, raw in recs:
+        stamped.append((int(dt.replace(tzinfo=tz).timestamp()), raw))
     # Drop clock-glitch rows: a row stamped > 1 day earlier than the latest
     # timestamp seen before it in file order (e.g. two 2026-12-10 rows on Dec 19).
     kept, max_t = [], None
-    for t, raw in recs:
+    for t, raw in stamped:
         if max_t is not None and t < max_t - 86400:
             continue
         kept.append((t, raw))
         max_t = t if max_t is None else max(max_t, t)
-    recs = sorted(kept, key=lambda r: r[0])
+    stamped = sorted(kept, key=lambda r: r[0])
     out: dict = {"t": [], "ts_et": []}
     for name in cols:
         out[name] = []
     last_t = None
-    for t, raw in recs:
+    for t, raw in stamped:
         if t == last_t:
             continue  # duplicate timestamp: keep first
         last_t = t
@@ -130,7 +156,6 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
         out["state_name"] = [STATE_NAMES.get(int(c), "Unknown") if c is not None else None
                              for c in out["state_code"]]
     if "cell_min_v" in cols:
-        # Filter single-sample garbled cell readings (e.g. 0.31 V / 24.43 V)
         lo, hi = [], []
         for a, b in zip(out["cell_min_v"], out["cell_max_v"]):
             ok = (a is not None and b is not None and CELL_OK[0] <= a <= CELL_OK[1]
@@ -139,7 +164,47 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
             hi.append(b if ok else None)
         out["cell_min_v"], out["cell_max_v"] = lo, hi
         out["spread_mv"] = [round((b - a) * 1000) if a is not None else None for a, b in zip(lo, hi)]
-    _cache[path] = (key, out)
+    return out
+
+
+def load(path: str, cols: dict[str, str], tz) -> dict:
+    """Return {'t': [...unix], 'name': [...values]} sorted by time.
+
+    Cached in memory by path + inode. When the file only grew, only the newly
+    appended complete lines are read and parsed; the parsed records are kept.
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        _cache.pop(path, None)
+        return {"t": []}
+    hit = _cache.get(path)
+    ident = (st.st_dev, st.st_ino)
+    recs = None
+    header = None
+    offset = 0
+    if hit and hit["ident"] == ident and st.st_size >= hit["offset"] and not (
+            st.st_size == hit["size"] and st.st_mtime_ns != hit["mtime"]):
+        if st.st_size == hit["size"] and st.st_mtime_ns == hit["mtime"]:
+            return hit["out"]
+        # Grew (or same size rewritten? handled above): read the appended tail.
+        if st.st_size > hit["offset"]:
+            try:
+                new, header, offset = _read_records(path, hit["offset"], hit["header"])
+            except OSError:
+                return {"t": []}
+            recs = hit["recs"] + new
+        else:
+            return hit["out"]
+    if recs is None:
+        try:
+            recs, header, offset = _read_records(path, 0, None)
+        except OSError:
+            return {"t": []}
+    out = _build_series(recs, cols, tz)
+    _cache[path] = {"ident": ident, "size": st.st_size, "mtime": st.st_mtime_ns,
+                    "offset": offset, "header": header, "recs": recs, "out": out,
+                    "cols": tuple(cols)}
     return out
 
 
@@ -407,15 +472,54 @@ def alternator_summary(gm: dict, bm: dict, ze: dict, now: int, tz) -> dict:
     return out
 
 
-def build(paths: dict, hours_raw: str, tz) -> dict:
+CLIMATE_COLS = {
+    "inside_temp_f": "inside_temp_f", "setpoint_f": "setpoint_f",
+    "hvac_mode": "hvac_mode", "call_cool": "call_cool", "call_heat": "call_heat",
+    "ac_fan_speed": "ac_fan_speed", "timberline_mode": "timberline_mode",
+    "timberline_zone1": "timberline_zone1", "timberline_hot_water": "timberline_hot_water",
+    "maxxair_on": "maxxair_on", "maxxair_speed": "maxxair_speed",
+}
+TEXT_KEEP.update({"hvac_mode", "ac_fan_speed", "timberline_mode", "maxxair_speed"})
+DECIMALS.update({"call_cool": 0, "call_heat": 0,
+                 "timberline_zone1": 0, "timberline_hot_water": 0, "maxxair_on": 0})
+
+# Which payload sections each dashboard tab needs. Live KPI summaries are always included.
+TAB_SECTIONS = {
+    "solar": {"rover", "bms", "garmin", "modes", "shore", "events"},
+    "batt": {"bms", "garmin", "shore"},
+    "shore": {"garmin", "shore"},
+    "quad": {"rover", "bms", "garmin", "modes", "shore"},
+    "alt": {"garmin", "bms", "zeus"},
+    "cerbo": {"cerbo"},
+    "climate": {"climate", "garmin", "shore"},
+    "raw": set(),
+}
+
+
+def _text_segments(t, vals, a, z, gap=GAP_S):
+    segs = []
+    i = a
+    while i < z:
+        j = i
+        while j + 1 < z and vals[j + 1] == vals[i] and t[j + 1] - t[j] <= gap:
+            j += 1
+        segs.append([t[i], t[j] + 60, vals[i]])
+        if j + 1 < z and t[j + 1] - t[j] > gap:
+            segs.append([t[j] + 60, t[j + 1], None])
+        i = j + 1
+    return segs
+
+
+def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | None = None) -> dict:
     now = int(datetime.now(tz).timestamp())
     rv = load(paths["rover"], ROVER_COLS, tz)
     bm = load(paths["bms"], BMS_COLS, tz)
     gm = load(paths["garmin"], GARMIN_COLS, tz)
     ze = load(paths["zeus"], ZEUS_COLS, tz) if paths.get("zeus") else {"t": []}
     ce = load(paths["cerbo"], CERBO_COLS, tz) if paths.get("cerbo") else {"t": []}
-    starts = [s["t"][0] for s in (rv, bm, gm, ze, ce) if s.get("t")]
-    ends = [s["t"][-1] for s in (rv, bm, gm, ze, ce) if s.get("t")]
+    cl = load(paths["climate"], CLIMATE_COLS, tz) if paths.get("climate") else {"t": []}
+    starts = [s["t"][0] for s in (rv, bm, gm, ze, ce, cl) if s.get("t")]
+    ends = [s["t"][-1] for s in (rv, bm, gm, ze, ce, cl) if s.get("t")]
     t1 = max(ends + [now - 86400 * 3650]) + 60
     h = (hours_raw or "48").strip().lower()
     if h == "all":
@@ -429,13 +533,16 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
         if hours not in (12, 24, 48, 168):
             hours = max(1, min(hours, 24 * 60))
         t0 = now - hours * 3600
-    full = hours is None or hours > 48
+    # Full 1-minute resolution for ranges up to 24 h; longer ranges are downsampled.
+    full = hours is None or hours > 24
     out = {"ok": True, "hours": "all" if hours is None else hours, "tz": str(tz), "now": now,
            "t0": t0, "t1": t1, "downsampled": False}
 
     def pack(s, names, extra_keep=()):
         a, z = _win(s, t0 - 60, t1) if s.get("t") else (0, 0)
         idx = list(range(a, z))
+        if since is not None:
+            idx = [i for i in idx if s["t"][i] > since]
         if full and len(idx) > TARGET_POINTS:
             # state transitions always kept
             trans = set()
@@ -444,8 +551,22 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                 for i in idx[1:]:
                     if v[i] != v[i - 1]:
                         trans.update((i - 1, i))
-            idx = sorted(set(_minmax_pick(s["t"], [s[n] for n in names if n not in extra_keep], idx,
-                                          TARGET_POINTS // 3)) | trans)
+            picked = set(_minmax_pick(s["t"], [s[n] for n in names if n not in extra_keep], idx,
+                                      TARGET_POINTS // 3))
+            idx = sorted(picked | trans)
+            if len(idx) > 800:
+                # Too many state flips to keep every one inside the point budget.
+                # Keep the min/max envelope, then thin the transitions evenly.
+                base = sorted(picked)
+                extra = sorted(trans - picked)
+                room = max(0, 800 - len(base))
+                if extra and room < len(extra):
+                    step = len(extra) / room if room else len(extra) + 1
+                    extra = [extra[int(i * step)] for i in range(room)] if room else []
+                idx = sorted(set(base) | set(extra))
+            if len(idx) > 800:
+                step = (len(idx) - 1) / 799
+                idx = sorted({idx[round(i * step)] for i in range(800)} | {idx[0], idx[-1]})
             out["downsampled"] = True
         d = {"t": [s["t"][i] - t0 for i in idx]}
         for n in names:
@@ -465,6 +586,8 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
         idx = list(range(a, z))
         names = ["alt_current_a", "alt_voltage_v", "alt_power_w", "setpoint_v", "limit_pct",
                  "raw_u16_a", "raw_temp_b5", "rssi"]
+        if since is not None:
+            idx = [i for i in idx if ze["t"][i] > since]
         d = {"t": [ze["t"][i] - t0 for i in idx]}
         for n in names:
             d[n] = [_round(n, ze[n][i]) for i in idx]
@@ -486,6 +609,14 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
             "bms_soc_pct", "bms_v",
         ], ("relay1_state", "relay2_state", "vebus_state", "vebus_mode", "vebus_alarm_active",
             "bms_alarm_active", "bms_allow_to_charge"))
+    if cl.get("t"):
+        out["climate"] = pack(cl, ["inside_temp_f", "setpoint_f", "call_cool", "call_heat",
+                                   "timberline_zone1", "timberline_hot_water", "maxxair_on"])
+        a, z = _win(cl, t0 - 60, t1)
+        out["climate_modes"] = {
+            key: [[s0 - t0, e0 - t0, v] for s0, e0, v in _text_segments(cl["t"], cl[key], a, z)]
+            for key in ("hvac_mode", "timberline_mode", "ac_fan_speed", "maxxair_speed")
+        }
     out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
 
     # ---- events -------------------------------------------------------
@@ -600,6 +731,26 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
                 continue
             add(t[i], "allow_charge", "BMS Allow-to-Charge " + ("yes" if ac[i] == 1 else "no"))
 
+    if cl.get("t"):
+        t = cl["t"]
+        labels = {
+            "hvac_mode": ("hvac", {"off": "off", "cool": "Cool", "heat": "Heat", "dry": "Dry", "fan": "Fan only"}),
+            "timberline_mode": ("timberline", {"off": "off", "diesel": "Diesel", "electric": "Electric", "both": "Diesel + Electric"}),
+            "maxxair_speed": ("maxxair", {"off": "off", "low": "Low", "medium": "Medium", "high": "High"}),
+            "ac_fan_speed": ("ac_fan", {"off": "off", "low": "Low", "high": "High", "auto": "Auto"}),
+        }
+        titles = {"hvac_mode": "A/C", "timberline_mode": "Timberline", "maxxair_speed": "MaxxAir fan", "ac_fan_speed": "A/C fan"}
+        for key, (kind, names) in labels.items():
+            v = cl[key]
+            for i in range(1, len(t)):
+                if not v[i] or not v[i - 1] or v[i] == v[i - 1]:
+                    continue
+                if t[i] - t[i - 1] > GAP_S * 4:
+                    continue
+                prev = names.get(v[i - 1], v[i - 1])
+                cur = names.get(v[i], v[i])
+                add(t[i], kind, f"{titles[key]} {prev} → {cur}")
+
     # Logger / Pi restarts recorded in logger-restarts.csv (see restart_log.py).
     restarts = []
     if paths.get("restarts"):
@@ -680,8 +831,33 @@ def build(paths: dict, hours_raw: str, tz) -> dict:
             "bms_soc_pct": cv("bms_soc_pct"), "bms_v": cv("bms_v"), "bms_a": cv("bms_a"),
             "system_state_name": cv("system_state_name"),
         }
+    if cl.get("t"):
+        i = len(cl["t"]) - 1
+        live["climate"] = {"ts": cl["ts_et"][i], "age_s": max(0, now - cl["t"][i]),
+                           "inside_temp_f": cl["inside_temp_f"][i], "setpoint_f": cl["setpoint_f"][i],
+                           "hvac_mode": cl["hvac_mode"][i], "ac_fan_speed": cl["ac_fan_speed"][i],
+                           "timberline_mode": cl["timberline_mode"][i],
+                           "timberline_zone1": cl["timberline_zone1"][i],
+                           "maxxair_on": cl["maxxair_on"][i], "maxxair_speed": cl["maxxair_speed"][i],
+                           "call_cool": cl["call_cool"][i], "call_heat": cl["call_heat"][i]}
     out["live"] = live
     out["alternator"] = alternator_summary(gm, bm, ze, now, tz)
+    if tab and tab in TAB_SECTIONS:
+        keep = TAB_SECTIONS[tab]
+        for key in ("rover", "bms", "garmin", "zeus", "cerbo", "modes", "shore", "climate",
+                    "climate_modes"):
+            if key == "climate_modes":
+                if "climate" not in keep:
+                    out.pop(key, None)
+                continue
+            if key not in keep:
+                out.pop(key, None)
+        out["tab"] = tab
+        out["partial"] = True
+    if since is not None:
+        out["delta"] = True
+        out["since"] = since
     out["coverage"] = {k: ([s["ts_et"][0], s["ts_et"][-1]] if s.get("t") else None)
-                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze), ("cerbo", ce))}
+                       for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze),
+                                    ("cerbo", ce), ("climate", cl))}
     return out

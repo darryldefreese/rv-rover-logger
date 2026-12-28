@@ -60,7 +60,7 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
  <div class="seg" id="rng"><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="48" class="on">48h</button><button data-h="168">7d</button><button data-h="all">All</button></div>
  <button class="btn" id="ref">Refresh</button><button class="btn" id="auto">Auto (60s)</button><a class="btn" id="snap" href="/snapshot.html?hours=48" download>Save Snapshot</a><span class="err" id="err"></span>
 </div>
-<div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="alt">Alternator</button><button data-t="cerbo">Victron · Cerbo</button><button data-t="raw">Raw Data</button></div>
+<div class="tabs" id="tabs"><button data-t="solar" class="on">Solar &amp; Events</button><button data-t="batt">Battery &amp; BMS</button><button data-t="shore">Shore &amp; AC/DC</button><button data-t="quad">4-Panel Overview</button><button data-t="alt">Alternator</button><button data-t="cerbo">Victron · Cerbo</button><button data-t="climate">Climate</button><button data-t="raw">Raw Data</button></div>
 <section id="v-solar">
  <div class="card"><h3>Solar PV voltage &amp; power events</h3>
   <div class="togs" id="tog1"><label><input type="checkbox" data-o="pvw"> <i class="sw" style="background:#e07b00"></i>PV power (W)</label><label><input type="checkbox" data-o="bv" checked> <i class="sw" style="background:#7b4fc9"></i>Battery V</label><label><input type="checkbox" data-o="sub" checked> Power strip (battery W, shore W)</label></div>
@@ -79,10 +79,15 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
  <div class="sub" id="cerboinfo" style="font-size:13px;margin-bottom:6px"></div>
  <canvas id="c6"></canvas>
  <div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>MultiPlus AC in W</span><span><i class="sw" style="background:#e07b00"></i>MultiPlus AC out W</span><span><i class="sw" style="background:#2a9d8f"></i>BMS charge current limit CCL (A)</span><span><i class="sw" style="background:#7b4fc9"></i>BMS charge voltage limit CVL (V)</span><span><i class="sw" style="background:#d1495b"></i>Relay 1 state (1 = Closed, 0 = Open)</span><span class="muted">Read-only from the Cerbo GX. Relay state 1 = Closed, 0 = Open.</span></div></div></section>
+<section id="v-climate" hidden><div class="card"><h3>Climate</h3>
+ <div class="sub" id="climinfo" style="font-size:13px;margin-bottom:4px"></div>
+ <canvas id="c7"></canvas>
+ <div class="leg"><span><i class="sw" style="background:#d1495b"></i>Inside temp °F</span><span><i class="sw" style="background:#1f6fd1"></i>Setpoint °F</span><span class="muted">A/C, Timberline, A/C fan and MaxxAir strips use the Garmin EmpirBus status.</span></div></div>
+ <div class="card"><h3>Climate events</h3><ul class="ev" id="cev"></ul></div></section>
 <section id="v-raw" hidden><div class="card"><h3>Raw data</h3>
- <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button><button data-s="zeus">Zeus</button><button data-s="cerbo">Cerbo</button></div>
+ <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button><button data-s="zeus">Zeus</button><button data-s="cerbo">Cerbo</button><button data-s="climate">Climate</button></div>
  <div class="seg" id="rlim"><button data-n="50">50</button><button data-n="100" class="on">100</button><button data-n="250">250</button></div><span class="muted" id="rinfo"></span></div>
- <div class="dl">Download CSV: <a href="/rover/csv">rover-1min.csv</a><a href="/bms/csv">bms-1min.csv</a><a href="/garmin/csv">garmin-1min.csv</a><a href="/zeus/csv">zeus-1min.csv</a><a href="/cerbo/csv">cerbo-1min.csv</a> · JSON: <a href="/api/dashboard?hours=48">/api/dashboard</a> · <a href="/rover/latest">/rover/latest</a> · <a href="/bms/latest">/bms/latest</a> · <a href="/garmin/latest">/garmin/latest</a> · <a href="/zeus/latest">/zeus/latest</a> · <a href="/cerbo/latest">/cerbo/latest</a></div>
+ <div class="dl">Download CSV: <a href="/rover/csv">rover-1min.csv</a><a href="/bms/csv">bms-1min.csv</a><a href="/garmin/csv">garmin-1min.csv</a><a href="/zeus/csv">zeus-1min.csv</a><a href="/cerbo/csv">cerbo-1min.csv</a><a href="/api/raw?source=climate&amp;limit=5">climate</a> · JSON: <a href="/api/dashboard?hours=48">/api/dashboard</a> · <a href="/rover/latest">/rover/latest</a> · <a href="/bms/latest">/bms/latest</a> · <a href="/garmin/latest">/garmin/latest</a> · <a href="/zeus/latest">/zeus/latest</a> · <a href="/cerbo/latest">/cerbo/latest</a></div>
  <div class="tw"><table id="rt"><thead></thead><tbody></tbody></table></div></div></section>
 </main><div id="tip"></div>
 <script>
@@ -219,13 +224,23 @@ function prep(cv){var w=cv.clientWidth,dpr=window.devicePixelRatio||1;cv.width=M
 function draw(cv,panels,opt){
  opt=opt||{};var P=prep(cv),c=P.c,W=P.w,mob=W<560;
  var L=mob?38:50,R=opt.right? (mob?38:50):8,top=4;
+ var stripLabs=[];
+ if(opt.modes&&D.modes)stripLabs.push('Rover mode');
+ (opt.strips||[]).forEach(function(st){if(st.label)stripLabs.push(st.label)});
+ if(stripLabs.length){c.font='11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';var need=0;stripLabs.forEach(function(lb){need=Math.max(need,c.measureText(lb).width)});L=Math.max(L,Math.ceil(need)+8)}
  var span=D.t1-D.t0,X=function(o){return L+(o/span)*(W-L-R)};
  var TH=15,y=top;cv._geo={L:L,R:R,W:W,panels:[]};
- if(opt.modes&&D.modes){var mh=16;c.fillStyle='#444';c.textAlign='right';c.textBaseline='middle';if(!mob)c.fillText('Rover mode',L-4,y+mh/2);
+ if(opt.modes&&D.modes){var mh=16;c.fillStyle='#444';c.textAlign='right';c.textBaseline='middle';c.font='11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';c.fillText('Rover mode',L-4,y+mh/2);
   D.modes.forEach(function(s){var x0=X(Math.max(s[0],0)),x1=X(Math.min(s[1],span));if(s[2]==null){c.fillStyle='#fff';c.fillRect(x0,y,x1-x0,mh);return}
    c.fillStyle=MODE[s[2]]||'#ccc';c.fillRect(x0,y,x1-x0,mh);
    if(x1-x0>c.measureText(s[2]).width+8){c.fillStyle=s[2]==='Boost'?'#3a2a00':'#fff';c.textAlign='center';c.font='bold 10.5px -apple-system,sans-serif';c.fillText(s[2],(x0+x1)/2,y+mh/2);c.font='11px -apple-system,sans-serif'}});
   y+=mh+2}
+ (opt.strips||[]).forEach(function(st){var mh=15;c.fillStyle='#444';c.textAlign='right';c.textBaseline='middle';c.font='11px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';c.fillText(st.label,L-4,y+mh/2);
+  (st.segs||[]).forEach(function(sg){var x0=X(Math.max(sg[0],0)),x1=X(Math.min(sg[1],span));if(sg[2]==null||sg[2]===''){c.fillStyle='#fff';c.fillRect(x0,y,x1-x0,mh);return}
+   c.fillStyle=(st.colors&&st.colors[sg[2]])||'#b8c0cc';c.fillRect(x0,y,x1-x0,mh);
+   var lab=(st.names&&st.names[sg[2]])||sg[2];
+   if(x1-x0>c.measureText(lab).width+8){c.fillStyle='#fff';c.textAlign='center';c.font='bold 10px -apple-system,sans-serif';c.fillText(lab,(x0+x1)/2,y+mh/2);c.font='11px -apple-system,sans-serif'}});
+  y+=mh+2});
  panels.forEach(function(p,pi){
   if(p.title)y+=TH;
   var h=p.h,yb=y+h;p.y0=y;p.y1=yb;
@@ -334,7 +349,40 @@ function quad(){
   {h:hh,title:'Cell spread mV',left:[{src:sp,k:'v',col:'#e07b00',w:1.5}],zero:true,gap:0}];
  cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:true,right:true});
 }
-var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad],alt:['c5',alt],cerbo:['c6',cerbo]};
+
+var HV={'off':'#9aa3ad','cool':'#1f6fd1','heat':'#d1495b','dry':'#7b4fc9','fan':'#2a9d8f','unknown':'#ccc'};
+var TB={'off':'#9aa3ad','diesel':'#e07b00','electric':'#1f6fd1','both':'#7b4fc9'};
+var FN={'off':'#9aa3ad','low':'#8ecae6','medium':'#5b8def','high':'#1f4e79','auto':'#2a9d8f'};
+var EVN={off:'off',cool:'Cool',heat:'Heat',dry:'Dry',fan:'Fan only',diesel:'Diesel',electric:'Electric',both:'Diesel + Electric',low:'Low',medium:'Medium',high:'High',auto:'Auto'};
+function modeName(v){return v==null||v===''?'–':(EVN[v]||v)}
+function climate(){
+ var cv=$('c7'),mob=cv.clientWidth<560,cl=D.climate||{},cm=D.climate_modes||{},hh=mob?220:300;
+ var info=$('climinfo'),L=(D.live||{}).climate;
+ if(info){
+  if(!L){info.innerHTML='<span class="muted">No climate readings yet.</span>'}
+  else{
+   info.innerHTML='Inside <b>'+n(L.inside_temp_f,1)+' °F</b> · setpoint <b>'+n(L.setpoint_f,1)+' °F</b>'
+    +'<br>A/C: <b>'+esc(modeName(L.hvac_mode))+'</b> · A/C fan '+esc(modeName(L.ac_fan_speed))
+    +' · Timberline <b>'+esc(modeName(L.timberline_mode))+'</b>'
+    +'<br>MaxxAir fan: <b>'+(L.maxxair_speed&&L.maxxair_speed!=='off'?esc(modeName(L.maxxair_speed)):(L.maxxair_on==1?'on':'off'))+'</b>'
+    +(L.call_cool==1?' · calling for cool':'')+(L.call_heat==1?' · calling for heat':'')
+    +' · <span class="muted">'+esc(L.ts||'')+' ET</span>';
+  }
+ }
+ var strips=[
+  {label:'A/C',segs:cm.hvac_mode,colors:HV},
+  {label:'Timberline',segs:cm.timberline_mode,colors:TB},
+  {label:'A/C fan',segs:cm.ac_fan_speed,colors:FN},
+  {label:'MaxxAir',segs:cm.maxxair_speed,colors:FN}
+ ];
+ var panels=[{h:hh,title:'Inside temperature & setpoint (°F)',left:[{src:cl,k:'inside_temp_f',col:'#d1495b',w:2},{src:cl,k:'setpoint_f',col:'#1f6fd1',w:1.5,dash:[5,3]}],dflt:[50,80],lc:'#555',shoreMarks:true,gap:0}];
+ cv._h=4+strips.length*17+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
+ cv._panels=panels;draw(cv,panels,{strips:strips});
+ var u=$('cev'),kinds={hvac:1,timberline:1,maxxair:1,ac_fan:1};
+ var e=(D.events||[]).filter(function(x){return kinds[x.kind]}).slice().reverse();
+ if(u){u.innerHTML=e.length?e.map(function(x){return '<li><time>'+esc(x.label.replace(/, (\d)/,', $1'))+'</time><span><i class="dot" style="background:#1f6fd1"></i>'+esc(x.text)+'</span></li>'}).join(''):'<li class="muted">No climate events in this window.</li>'}
+}
+var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad],alt:['c5',alt],cerbo:['c6',cerbo],climate:['c7',climate]};
 function render(){if(!D)return;kpis();events();if(views[tab])views[tab][1]()}
 
 // crosshair
@@ -350,6 +398,7 @@ function bind(cv){
   if(tab==='alt'){var zz=D.zeus;if(zz){var zc=near(zz,'alt_current_a',o);if(zc!=null)row('Zeus gross (approx.)',n(zc,1)+' A · '+n(near(zz,'alt_voltage_v',o),2)+' V · '+kw(near(zz,'alt_power_w',o)))}
    if(g)row('Engine RPM',n(near(g,'engine_rpm',o)))}
   if(tab==='cerbo'){var cc=D.cerbo;if(cc){var rs=near(cc,'relay1_state',o);if(rs!=null)row('Relay 1',rs==1?'Closed':'OPEN');row('MultiPlus AC',n(near(cc,'ac_in_p',o))+' W in · '+n(near(cc,'ac_out_p',o))+' W out');row('BMS limits','CCL '+n(near(cc,'bms_ccl_a',o),1)+' A · CVL '+n(near(cc,'bms_cvl_v',o),2)+' V')}}
+  if(tab==='climate'){var clm=D.climate;if(clm){row('Inside',n(near(clm,'inside_temp_f',o),1)+' °F · setpoint '+n(near(clm,'setpoint_f',o),1)+' °F')}}
   if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
   var tol=Math.max(180,(D.t1-D.t0)/120);(D.restarts||[]).forEach(function(e){if(Math.abs(e.t-o)<=tol)h+='<br><span style="color:#f0a0ff">↻ '+esc(e.text)+' · '+esc(e.label.replace(/^\w+, /,''))+'</span>'});
   tip.innerHTML=h;tip.style.display='block';
@@ -358,7 +407,7 @@ function bind(cv){
  function lv(){tip.style.display='none';if(cv._cx!=null){cv._cx=null;views[tab][1]()}}
  cv.addEventListener('mousemove',mv);cv.addEventListener('mouseleave',lv);
  cv.addEventListener('touchstart',mv,{passive:false});cv.addEventListener('touchmove',mv,{passive:false});cv.addEventListener('touchend',lv)}
-['c1','c2','c3','c4','c5','c6'].forEach(function(id){bind($(id))});
+['c1','c2','c3','c4','c5','c6','c7'].forEach(function(id){bind($(id))});
 
 // ---------- raw ----------
 var rsrc='rover',rlim=100;
@@ -372,21 +421,70 @@ function raw(){
  $('rinfo').textContent='loading…';
  fetch('/api/raw?source='+rsrc+'&limit='+rlim).then(function(r){return r.json()}).then(rawTable).catch(function(e){$('rinfo').textContent='failed to load'})}
 
-function load(){
+var loaded={},loadSeq=0;
+var SERIES=['rover','bms','garmin','zeus','cerbo','climate'];
+function latestTs(){
+ if(!D)return null;var m=null;
+ SERIES.forEach(function(k){var s=D[k];if(s&&s.t&&s.t.length){var t=D.t0+s.t[s.t.length-1];if(m==null||t<m)m=t}});
+ return m}
+function rebase(series,shift){if(!series||!series.t)return;for(var i=0;i<series.t.length;i++)series.t[i]+=shift}
+function mergeSeries(oldS,newS,shift){
+ if(!newS)return oldS;
+ if(!oldS||!oldS.t)return newS;
+ rebase(oldS,shift);
+ var cut=newS.t.length?newS.t[0]:Infinity;
+ var keep=[];for(var i=0;i<oldS.t.length;i++)if(oldS.t[i]<cut&&oldS.t[i]>=-120)keep.push(i);
+ var out={t:keep.map(function(i){return oldS.t[i]}).concat(newS.t)};
+ Object.keys(oldS).forEach(function(k){if(k==='t')return;var a=oldS[k]||[];out[k]=keep.map(function(i){return a[i]}).concat(newS[k]||[])});
+ Object.keys(newS).forEach(function(k){if(!(k in out))out[k]=newS[k]});
+ return out}
+function applyPayload(j,delta){
+ if(!D||!delta||!j.delta||String(D.hours)!==String(j.hours)){
+  if(D&&j.partial&&String(D.hours)===String(j.hours)&&!delta){
+   Object.keys(j).forEach(function(k){D[k]=j[k]});
+  }else D=j;
+  return;
+ }
+ var shift=D.t0-j.t0;
+ SERIES.forEach(function(k){if(j[k])D[k]=mergeSeries(D[k],j[k],shift);else if(D[k])rebase(D[k],shift)});
+ ['modes','shore','sky','events','restarts','climate_modes','live','alternator','coverage','t0','t1','now','downsampled','hours'].forEach(function(k){if(k in j)D[k]=j[k]});
+}
+function tabQuery(){return (tab&&tab!=='raw')?'&tab='+encodeURIComponent(tab):''}
+function load(opt){
+ opt=opt||{};
  $('err').textContent='';
- return fetch('/api/dashboard?hours='+hours).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){D=j;render()}).catch(function(e){$('err').textContent='Load failed: '+e.message})}
+ var seq=++loadSeq;
+ var q='/api/dashboard?hours='+encodeURIComponent(hours)+tabQuery();
+ var since=opt.delta?latestTs():null;
+ if(since!=null)q+='&since='+since;
+ return fetch(q).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
+  if(seq!==loadSeq)return;
+  applyPayload(j,!!opt.delta&&since!=null);
+  if(!opt.delta){loaded={};}
+  loaded[tab]=true;
+  render();
+ }).catch(function(e){$('err').textContent='Load failed: '+e.message})}
+function ensureTab(){
+ if(SNAP||tab==='raw'){if(tab==='raw')raw();else render();return}
+ if(loaded[tab]){render();return}
+ var seq=++loadSeq;
+ $('err').textContent='';
+ fetch('/api/dashboard?hours='+encodeURIComponent(hours)+'&tab='+encodeURIComponent(tab)).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
+  if(seq!==loadSeq)return;
+  applyPayload(j,false);loaded[tab]=true;render();
+ }).catch(function(e){$('err').textContent='Load failed: '+e.message})}
 
-$('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});snapHref();load()};
+$('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});snapHref();loaded={};load()};
 $('tabs').onclick=function(e){var b=e.target.closest('button');if(!b)return;tab=b.dataset.t;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});
- ['solar','batt','shore','quad','alt','cerbo','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else render()};
+ ['solar','batt','shore','quad','alt','cerbo','climate','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});tip.style.display='none';if(tab==='raw')raw();else ensureTab()};
 $('tog1').onchange=function(e){opts[e.target.dataset.o]=e.target.checked;render()};
-$('ref').onclick=function(){load();if(tab==='raw')raw()};
-$('auto').onclick=function(){if(timer){clearInterval(timer);timer=null;this.classList.remove('on')}else{timer=setInterval(function(){load();if(tab==='raw')raw()},60000);this.classList.add('on')}};
+$('ref').onclick=function(){load({delta:true});if(tab==='raw')raw()};
+$('auto').onclick=function(){if(timer){clearInterval(timer);timer=null;this.classList.remove('on')}else{timer=setInterval(function(){load({delta:true});if(tab==='raw')raw()},60000);this.classList.add('on')}};
 $('rsrc').onclick=function(e){var b=e.target.closest('button');if(!b)return;rsrc=b.dataset.s;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});raw()};
 $('rlim').onclick=function(e){var b=e.target.closest('button');if(!b)return;rlim=+b.dataset.n;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});raw()};
 var rsz;window.addEventListener('resize',function(){clearTimeout(rsz);rsz=setTimeout(render,120)});
 var hq=new URLSearchParams(location.hash.slice(1));if(hq.get('h')){hours=hq.get('h');[].forEach.call($('rng').children,function(x){x.classList.toggle('on',x.dataset.h===hours)})}
-var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','alt','cerbo','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
+var ht=hq.get('tab');if(ht&&$('v-'+ht)){tab=ht;[].forEach.call($('tabs').children,function(x){x.classList.toggle('on',x.dataset.t===tab)});['solar','batt','shore','quad','alt','cerbo','climate','raw'].forEach(function(t){$('v-'+t).hidden=t!==tab});if(tab==='raw')raw()}
 function snapHref(){var a=$('snap');if(a)a.href='/snapshot.html?hours='+encodeURIComponent(hours)}
 if(SNAP){
  hours=String(SNAP.hours||(SNAP.dashboard&&SNAP.dashboard.hours)||'48');

@@ -23,6 +23,8 @@ shared with rover_logger.py, is auto-loaded; real env vars take precedence):
   ROVER_TZ           default America/New_York
   ROVER_DATA_DIR     default: this script's directory
   GARMIN_CSV_PATH    default: <ROVER_DATA_DIR>/garmin-1min.csv
+  CLIMATE_CSV_PATH   default: <ROVER_DATA_DIR>/climate-1min.csv (climate channels read in the
+                     same WebSocket session; set CLIMATE_LOG=0 to disable)
 """
 import base64, csv, fcntl, json, os, socket, struct, sys, time
 from datetime import datetime
@@ -41,6 +43,9 @@ PORT = int(os.environ.get("GARMIN_PORT") or 8888)
 DATA_DIR = os.path.abspath(os.path.expanduser(os.environ.get("ROVER_DATA_DIR") or BASE))
 CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("GARMIN_CSV_PATH") or os.path.join(DATA_DIR, "garmin-1min.csv")))
+CLIMATE_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("CLIMATE_CSV_PATH") or os.path.join(DATA_DIR, "climate-1min.csv")))
+CLIMATE_LOG = (os.environ.get("CLIMATE_LOG") or "1").strip().lower() not in ("0", "false", "no", "off")
 LOG_PATH = os.path.join(DATA_DIR, "garmin_logger.log")
 LOG_MAX = 64 * 1024
 LOCK_PATH = "/tmp/garmin-logger.lock"
@@ -66,7 +71,25 @@ CH = {
     # Garmin solar (kept for reference; currently flagged unavailable by the controller)
     "solar_w": 134,
 }
-WANTED = set(CH.values())
+
+# Climate channels (ids from the coach profile / docs/CHANNELS.md of RV Remote, verified live).
+# There is deliberately no burner-firing channel: 115 "Burner Status - ON" never reports a
+# live state on this coach, so it is not logged or presented as burner activity.
+CL = {
+    "inside": 94,          # Interior Temp Sensor, milli-Kelvin (format 22)
+    "setpoint": 71,        # Setpoint Temp Value, deg F x1000
+    "hvac_off": 68, "hvac_cool": 63, "hvac_heat": 74, "hvac_dry": 64, "hvac_fan": 65,
+    "call_cool": 184, "call_heat": 185,
+    "ac_fan_code": 76,     # A/C fan rotary state: 0 off / 1 low / 2 high / 3 auto (x1000)
+    "ac_fan_auto": 73, "ac_fan_low": 66, "ac_fan_high": 69,  # display layers: available = current
+    "tb_off": 81, "tb_diesel": 82, "tb_electric": 83, "tb_both": 84,  # Timberline mode feedback
+    "tb_mode_code": 86,    # Timberline Heater Mode Code (x1000)
+    "tb_zone1": 87,        # Zone 1 room heat on/off
+    "tb_hot_water": 95,    # Hot water priority
+    "mx_on": 24,           # MaxxAir fan global on/off
+    "mx_off": 54, "mx_low": 51, "mx_med": 52, "mx_high": 53,  # speed layers: available = current
+}
+WANTED = set(CH.values()) | (set(CL.values()) if CLIMATE_LOG else set())
 
 HEADER = [
     "timestamp_et", "shore_connected",
@@ -353,6 +376,144 @@ def build_row(state, connect_s, listen_s):
     return [fmt(v) for v in vals]
 
 
+CLIMATE_HEADER = [
+    "timestamp_et", "inside_temp_f", "inside_temp_c", "setpoint_f",
+    "hvac_mode", "hvac_off", "hvac_cool", "hvac_heat", "hvac_dry", "hvac_fan_only",
+    "call_cool", "call_heat", "ac_fan_speed",
+    "timberline_mode", "timberline_mode_code", "timberline_zone1", "timberline_hot_water",
+    "maxxair_on", "maxxair_speed", "climate_channels_seen",
+]
+
+
+def _on(state, cid):
+    """1/0 for a toggle/momentary channel, None if unseen or flagged unavailable (0x80)."""
+    s = state.get(cid)
+    if s is None or (s[1] & 0x80):
+        return None
+    return 1 if s[2] else 0
+
+
+def _scalar_raw(state, cid):
+    s = state.get(cid)
+    if s is None or s[0] != 5 or (s[1] & 0x80):
+        return None
+    return s[2]
+
+
+def _call(state, cid):
+    """Call-for-cool/heat: the Garmin screen shows these as off when unavailable."""
+    s = state.get(cid)
+    if s is None:
+        return None
+    if s[1] & 0x80:
+        return 0
+    return 1 if s[2] else 0
+
+
+def inside_temps(state):
+    raw = _scalar_raw(state, CL["inside"])
+    if raw is None or raw < 173150:  # below -100 C is a placeholder
+        return None, None
+    c = raw / 1000.0 - 273.15
+    return round(c * 9.0 / 5.0 + 32.0, 1), round(c, 1)
+
+
+def hvac_mode(state):
+    modes = [("off", "hvac_off"), ("cool", "hvac_cool"), ("heat", "hvac_heat"),
+             ("dry", "hvac_dry"), ("fan", "hvac_fan")]
+    vals = {name: _on(state, CL[key]) for name, key in modes}
+    on = [name for name, _ in modes if vals[name] == 1]
+    if len(on) == 1:
+        return on[0], vals
+    if len(on) > 1:
+        return "+".join(on), vals
+    return ("" if all(v is None for v in vals.values()) else "unknown"), vals
+
+
+def _layer(state, options):
+    """Speed from display layers: the one option not flagged unavailable is current."""
+    seen = [name for name, cid in options if state.get(cid) is not None]
+    avail = [name for name, cid in options if avail_ok(state, cid)]
+    if len(avail) == 1:
+        return avail[0]
+    if seen and not avail:
+        return None
+    return None
+
+
+def avail_ok(state, cid):
+    s = state.get(cid)
+    return s is not None and not (s[1] & 0x80)
+
+
+def ac_fan_speed(state, mode):
+    raw = _scalar_raw(state, CL["ac_fan_code"])
+    if raw is not None:
+        code = int(round(raw / 1000.0))
+        name = {0: "off", 1: "low", 2: "high", 3: "auto"}.get(code)
+        if name:
+            return name
+    lay = _layer(state, [("auto", CL["ac_fan_auto"]), ("low", CL["ac_fan_low"]), ("high", CL["ac_fan_high"])])
+    if lay:
+        return lay
+    if mode == "off":
+        return "off"
+    return ""
+
+
+def timberline_mode(state):
+    opts = [("off", "tb_off"), ("diesel", "tb_diesel"), ("electric", "tb_electric"), ("both", "tb_both")]
+    vals = [_on(state, CL[k]) for _, k in opts]
+    on = [name for (name, _), v in zip(opts, vals) if v == 1]
+    if len(on) == 1:
+        return on[0]
+    if len(on) > 1:
+        return "+".join(on)
+    code = _scalar_raw(state, CL["tb_mode_code"])
+    if code is not None:
+        name = {0: "off", 1: "diesel", 2: "electric", 3: "both"}.get(int(round(code / 1000.0)))
+        if name:
+            return name
+    return ""
+
+
+def maxxair_speed(state):
+    return _layer(state, [("off", CL["mx_off"]), ("low", CL["mx_low"]),
+                          ("medium", CL["mx_med"]), ("high", CL["mx_high"])]) or ""
+
+
+def build_climate_row(state, timestamp=None):
+    tf, tc = inside_temps(state)
+    sp = _scalar_raw(state, CL["setpoint"])
+    mode, hv = hvac_mode(state)
+    tb_code = _scalar_raw(state, CL["tb_mode_code"])
+    seen = len(set(CL.values()) & set(state))
+    vals = [
+        timestamp or datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        tf, tc, None if sp is None else round(sp / 1000.0, 1),
+        mode, hv["off"], hv["cool"], hv["heat"], hv["dry"], hv["fan"],
+        _call(state, CL["call_cool"]), _call(state, CL["call_heat"]), ac_fan_speed(state, mode),
+        timberline_mode(state), None if tb_code is None else int(round(tb_code / 1000.0)),
+        _on(state, CL["tb_zone1"]), _on(state, CL["tb_hot_water"]),
+        _on(state, CL["mx_on"]), maxxair_speed(state), seen,
+    ]
+    return [fmt(v) for v in vals]
+
+
+def append_climate_row(row):
+    new = not os.path.exists(CLIMATE_CSV_PATH) or os.path.getsize(CLIMATE_CSV_PATH) == 0
+    with open(CLIMATE_CSV_PATH, "a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(CLIMATE_HEADER)
+        w.writerow(row)
+    if new:
+        try:
+            os.chmod(CLIMATE_CSV_PATH, 0o644)
+        except Exception:
+            pass
+
+
 def append_row(row):
     new = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
     with open(CSV_PATH, "a", newline="") as f:
@@ -384,10 +545,19 @@ def main():
         return 1
     row = build_row(state, connect_s, listen_s)
     append_row(row)
+    climate_note = ""
+    if CLIMATE_LOG:
+        try:
+            crow = build_climate_row(state, row[0])
+            append_climate_row(crow)
+            climate_note = (f", climate inside={crow[1]}F setpoint={crow[3]}F hvac={crow[4] or '-'}"
+                            f" timberline={crow[13] or '-'} maxxair={crow[18] or '-'}")
+        except Exception as e:
+            climate_note = f", climate error {type(e).__name__}: {e}"
     missing = sorted(WANTED - set(state))
     log(f"ok: shore={row[1]} shore_w={row[4]} ac_load_w={row[16]} house={row[19]}V/{row[20]}A "
         f"channels {len(state)}/{len(WANTED)}" + (f" missing {missing}" if missing else "") +
-        f", connect {connect_s:.2f}s, listen {listen_s:.2f}s")
+        climate_note + f", connect {connect_s:.2f}s, listen {listen_s:.2f}s")
     return 0
 
 
