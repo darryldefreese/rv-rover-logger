@@ -80,9 +80,8 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
  <canvas id="c6"></canvas>
  <div class="leg"><span><i class="sw" style="background:#1f6fd1"></i>MultiPlus AC in W</span><span><i class="sw" style="background:#e07b00"></i>MultiPlus AC out W</span><span><i class="sw" style="background:#2a9d8f"></i>BMS charge current limit CCL (A)</span><span><i class="sw" style="background:#7b4fc9"></i>BMS charge voltage limit CVL (V)</span><span><i class="sw" style="background:#d1495b"></i>Relay 1 state (1 = Closed, 0 = Open)</span><span class="muted">Read-only from the Cerbo GX. Relay state 1 = Closed, 0 = Open.</span></div></div></section>
 <section id="v-climate" hidden><div class="card"><h3>Climate</h3>
- <div class="sub" id="climinfo" style="font-size:13px;margin-bottom:4px"></div>
  <canvas id="c7"></canvas>
- <div class="leg"><span><i class="sw" style="background:#d1495b"></i>Inside temp °F</span><span><i class="sw" style="background:#1f6fd1"></i>Setpoint °F</span><span><i class="vm" style="border-left-color:#1f6fd1"></i>A/C change</span><span><i class="vm" style="border-left-color:#d1495b"></i>Heat change</span><span><i class="vm" style="border-left-color:#e07b00"></i>Timberline / zone / hot water change</span><span><i class="vm" style="border-left-color:#7b4fc9"></i>A/C fan change</span><span><i class="vm" style="border-left-color:#0f8b8d"></i>MaxxAir change</span><span><i class="vm" style="border-left-color:#2ea043"></i>Shore ON</span><span><i class="vm" style="border-left-color:#c0392b"></i>Shore OFF</span><span class="muted">Dashed markers show when a climate accessory changes state. Strips show the Garmin EmpirBus status over time.</span></div></div>
+ <div class="leg"><span><i class="sw" style="background:#d1495b"></i>Inside temp °F</span><span><i class="sw" style="background:#1f6fd1"></i>Setpoint °F</span><span><i class="vm" style="border-left-color:#1f6fd1"></i>A/C change</span><span><i class="vm" style="border-left-color:#d1495b"></i>Heat change</span><span><i class="vm" style="border-left-color:#e07b00"></i>Timberline / zone / hot water change</span><span><i class="vm" style="border-left-color:#7b4fc9"></i>A/C fan change</span><span><i class="vm" style="border-left-color:#0f8b8d"></i>MaxxAir change</span><span><i class="vm" style="border-left-color:#2ea043"></i>Shore ON</span><span><i class="vm" style="border-left-color:#c0392b"></i>Shore OFF</span><span class="muted">Dashed markers show when a climate accessory changes state.</span></div></div>
  <div class="card"><h3>Climate events</h3><ul class="ev" id="cev"></ul></div></section>
 <section id="v-raw" hidden><div class="card"><h3>Raw data</h3>
  <div class="bar"><div class="seg" id="rsrc"><button data-s="rover" class="on">Rover</button><button data-s="bms">BMS</button><button data-s="garmin">Garmin</button><button data-s="zeus">Zeus</button><button data-s="cerbo">Cerbo</button><button data-s="climate">Climate</button></div>
@@ -162,7 +161,7 @@ function cerbo(){
   {h:hh,title:'BMS charge limits: CCL (A, left) · CVL (V, right)',left:[{src:c,k:'bms_ccl_a',col:'#2a9d8f',w:1.6}],right:[{src:c,k:'bms_cvl_v',col:'#7b4fc9',w:1.4}],lc:'#2a9d8f',rc:'#7b4fc9'},
   {h:mob?70:84,title:'Relay 1 state (1 = Closed, 0 = Open)',left:[{src:c,k:'relay1_state',col:'#d1495b',w:2}],zero:true,dflt:[0,1],gap:0}
  ];
- cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true});
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true,piMarks:true});
 }
 function altcard(){
  var A=D.alternator||{},z=A.zeus,L=A.last_run,big=$('zv'),sub=$('zs');
@@ -200,7 +199,7 @@ function alt(){
  var panels=[{h:hh,title:'Zeus gross output (approx.): W (left) · A (right)',left:[{src:z,k:'alt_power_w',col:'#d1495b',w:1.8,dots:true}],right:[{src:z,k:'alt_current_a',col:'#e07b00',w:1.4,dots:true}],zero:true,lc:'#d1495b',rc:'#e07b00'},
   {h:hh,title:'Zeus voltage & setpoint V (approx., left) · engine RPM (Garmin, right)',left:[{src:z,k:'alt_voltage_v',col:'#7b4fc9',w:1.6,dots:true},{src:z,k:'setpoint_v',col:'#7b4fc9',w:1.1,dash:[5,3],dots:true}],right:[{src:g,k:'engine_rpm',col:'#1f4e79',w:1.4}],zero:true,dflt:[48,58],lc:'#7b4fc9',rc:'#1f4e79'},
   {h:hh,title:'Net house battery power (W, Garmin, + charging)',left:[{src:g,k:'house_power_w',col:'#2a9d8f',w:1.6}],zero:true,gap:0}];
- cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true});
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{right:true,piMarks:true});
 }
 function events(){
  var u=$('evl'),e=(D.events||[]).slice().reverse();
@@ -277,7 +276,8 @@ function draw(cv,panels,opt){
     var lab=e.kind==='shore_on'?'Shore ON':'Shore OFF';c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
     c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,y+4,tw,15);c.strokeStyle=EV[e.kind];c.strokeRect(lx,y+4,tw,15);c.fillStyle=EV[e.kind];c.textAlign='left';c.fillText(lab,lx+4,y+12);c.font='11px -apple-system,sans-serif'})}
   // logger / Pi restart markers (magenta dashed, label below the shore label row)
-  if(p.restartMarks){var placed=[];(D.restarts||[]).forEach(function(e){if(e.t<0||e.t>span)return;var x=X(e.t);var sd=e.reason==='graceful_shutdown',mc=sd?SD:RS;c.save();c.setLineDash(sd?[6,3]:[2,3]);c.strokeStyle=mc;c.lineWidth=1.6;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
+  if(p.restartMarks||opt.piMarks){var placed=[];(D.restarts||[]).forEach(function(e){if(e.t<0||e.t>span)return;var x=X(e.t);var sd=e.reason==='graceful_shutdown',mc=sd?SD:RS;c.save();c.setLineDash(sd?[6,3]:[2,3]);c.strokeStyle=mc;c.lineWidth=1.6;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
+    if(pi!==0)return;
     var lab=sd?'Shutdown':mob?'Restart':'Pi reboot'+(e.approx?' (approx.)':'');c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
     var ly=y+22;while(placed.some(function(q){return q.ly===ly&&lx<q.x2+3&&lx+tw>q.x1-3})&&ly+18<yb-15)ly+=18;placed.push({x1:lx,x2:lx+tw,ly:ly});
     c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,ly,tw,15);c.strokeStyle=mc;c.strokeRect(lx,ly,tw,15);c.fillStyle=mc;c.textAlign='left';c.fillText(lab,lx+4,ly+8);c.font='11px -apple-system,sans-serif'})}
@@ -332,7 +332,7 @@ function solar(){
  cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
  // battery V needs its own scaling if overlaid: rescale pack to fit? Instead plot pack V on right axis unless PV W shown
  if(opts.bv){panels[0].left[1].hide=true;panels[0].right=(panels[0].right||[]).concat([{src:b,k:'pack_v',col:'#7b4fc9',w:1.3,dash:[5,3]}]);panels[0].rc='#7b4fc9';if(opts.pvw){panels[0].right[0].hide=true}}
- cv._panels=panels;draw(cv,panels,{modes:true,right:!!panels[0].right});
+ cv._panels=panels;draw(cv,panels,{modes:true,right:!!panels[0].right,piMarks:true});
  solarLegend();
 }
 function solarLegend(){
@@ -352,14 +352,14 @@ function batt(){
  var panels=[{h:hh,title:'BMS SOC (%) & pack voltage (V, right)',left:[{src:b,k:'soc_pct',col:'#2a9d8f',w:2}],right:[{src:b,k:'pack_v',col:'#7b4fc9',w:1.5}],lc:'#2a9d8f',rc:'#7b4fc9'},
   {h:hh,title:'Net battery power (W, + charging)',left:[{src:b,k:'power_w',col:'#d1495b',w:1.6}],zero:true,shoreMarks:true},
   {h:hh,title:'Cell spread (mV) · min/max cell V (right)',left:[{src:sp,k:'v',col:'#e07b00',w:1.6}],right:[{src:b,k:'cell_min_v',col:'#5b8def',w:1.2},{src:b,k:'cell_max_v',col:'#1f4e79',w:1.2}],zero:true,lc:'#e07b00',gap:0}];
- cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:false,right:true});
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:false,right:true,piMarks:true});
 }
 function shore(){
  var cv=$('c3'),mob=cv.clientWidth<560,g=D.garmin||{},hh=mob?130:160;
  var dl={t:g.t,v:(g.dc_load_w||[]).map(function(x){return x==null?null:Math.abs(x)})};
  var panels=[{h:hh,title:'Shore power (W) & charger AC input (W)',left:[{src:g,k:'shore_w',col:'#2ea043',w:1.8},{src:g,k:'ac_input_w',col:'#1f6fd1',w:1.4,dash:[5,3]}],zero:true,shoreMarks:true},
   {h:hh,title:'AC load (W), DC load (W), house battery power (W, Garmin)',left:[{src:g,k:'ac_load_w',col:'#e07b00',w:1.6},{src:dl,k:'v',col:'#7b4fc9',w:1.4},{src:g,k:'house_power_w',col:'#d1495b',w:1.4}],zero:true,gap:0}];
- cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{});
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{piMarks:true});
  var lim=g.shore_limit_a?(g.shore_limit_a.filter(function(x){return x!=null}).pop()):null;$('gl').textContent=(D.coverage&&D.coverage.garmin?'Garmin log starts '+D.coverage.garmin[0]+' ET':'No Garmin data')+(lim!=null?' · shore limit '+lim+' A':'');
 }
 function quad(){
@@ -369,38 +369,15 @@ function quad(){
   {h:hh,title:'Battery: pack V (left) · SOC % (right)',left:[{src:b,k:'pack_v',col:'#7b4fc9',w:1.6}],right:[{src:b,k:'soc_pct',col:'#2a9d8f',w:1.4}],lc:'#7b4fc9',rc:'#2a9d8f'},
   {h:hh,title:'Power flow W: charger in · battery net · AC load',left:[{src:g,k:'ac_input_w',col:'#2ea043',w:1.6},{src:b,k:'power_w',col:'#d1495b',w:1.4},{src:g,k:'ac_load_w',col:'#e07b00',w:1.2}],zero:true},
   {h:hh,title:'Cell spread mV',left:[{src:sp,k:'v',col:'#e07b00',w:1.5}],zero:true,gap:0}];
- cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:true,right:true});
+ cv._h=4+(D.modes?18:0)+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{modes:true,right:true,piMarks:true});
 }
 
-var HV={'off':'#9aa3ad','cool':'#1f6fd1','heat':'#d1495b','dry':'#7b4fc9','fan':'#2a9d8f','unknown':'#ccc'};
-var TB={'off':'#9aa3ad','diesel':'#e07b00','electric':'#1f6fd1','both':'#7b4fc9'};
-var FN={'off':'#9aa3ad','low':'#8ecae6','medium':'#5b8def','high':'#1f4e79','auto':'#2a9d8f'};
 var CMK={ac:'#1f6fd1',heat:'#d1495b',timberline:'#e07b00',ac_fan:'#7b4fc9',maxxair:'#0f8b8d'};
-var EVN={off:'off',cool:'Cool',heat:'Heat',dry:'Dry',fan:'Fan only',diesel:'Diesel',electric:'Electric',both:'Diesel + Electric',low:'Low',medium:'Medium',high:'High',auto:'Auto'};
-function modeName(v){return v==null||v===''?'–':(EVN[v]||v)}
 function climate(){
- var cv=$('c7'),mob=cv.clientWidth<560,cl=D.climate||{},cm=D.climate_modes||{},hh=mob?220:300;
- var info=$('climinfo'),L=(D.live||{}).climate;
- if(info){
-  if(!L){info.innerHTML='<span class="muted">No climate readings yet.</span>'}
-  else{
-   info.innerHTML='Inside <b>'+n(L.inside_temp_f,1)+' °F</b> · setpoint <b>'+n(L.setpoint_f,1)+' °F</b>'
-    +'<br>A/C: <b>'+esc(modeName(L.hvac_mode))+'</b> · A/C fan '+esc(modeName(L.ac_fan_speed))
-    +' · Timberline <b>'+esc(modeName(L.timberline_mode))+'</b>'
-    +'<br>MaxxAir fan: <b>'+(L.maxxair_speed&&L.maxxair_speed!=='off'?esc(modeName(L.maxxair_speed)):(L.maxxair_on==1?'on':'off'))+'</b>'
-    +(L.call_cool==1?' · calling for cool':'')+(L.call_heat==1?' · calling for heat':'')
-    +' · <span class="muted">'+esc(L.ts||'')+' ET</span>';
-  }
- }
- var strips=[
-  {label:'A/C',segs:cm.hvac_mode,colors:HV},
-  {label:'Timberline',segs:cm.timberline_mode,colors:TB},
-  {label:'A/C fan',segs:cm.ac_fan_speed,colors:FN},
-  {label:'MaxxAir',segs:cm.maxxair_speed,colors:FN}
- ];
- var panels=[{h:hh,title:'Inside temperature & setpoint (°F)',left:[{src:cl,k:'inside_temp_f',col:'#d1495b',w:2},{src:cl,k:'setpoint_f',col:'#1f6fd1',w:1.5,dash:[5,3]}],dflt:[50,80],lc:'#555',shoreMarks:true,climateMarks:true,gap:0}];
- cv._h=4+strips.length*17+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
- cv._panels=panels;draw(cv,panels,{strips:strips});if(cv._needH&&cv._needH>cv._h){cv._h=cv._needH;draw(cv,panels,{strips:strips})}
+ var cv=$('c7'),mob=cv.clientWidth<560,cl=D.climate||{},hh=mob?220:300;
+ var panels=[{h:hh,left:[{src:cl,k:'inside_temp_f',col:'#d1495b',w:2},{src:cl,k:'setpoint_f',col:'#1f6fd1',w:1.5,dash:[5,3]}],dflt:[50,80],lc:'#555',shoreMarks:true,climateMarks:true,gap:0}];
+ cv._h=4+panels.reduce(function(a,p){return a+p.h+(p.gap==null?6:p.gap)+(p.title?15:0)},0)+20;
+ cv._panels=panels;draw(cv,panels,{piMarks:true});if(cv._needH&&cv._needH>cv._h){cv._h=cv._needH;draw(cv,panels,{piMarks:true})}
  var u=$('cev'),kinds={hvac:1,timberline:1,maxxair:1,ac_fan:1};
  var e=(D.events||[]).filter(function(x){return kinds[x.kind]}).slice().reverse();
  if(u){u.innerHTML=e.length?e.map(function(x){return '<li><time>'+esc(x.label.replace(/, (\d)/,', $1'))+'</time><span><i class="dot" style="background:#1f6fd1"></i>'+esc(x.text)+'</span></li>'}).join(''):'<li class="muted">No climate events in this window.</li>'}

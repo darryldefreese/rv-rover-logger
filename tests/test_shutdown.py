@@ -1,3 +1,4 @@
+import re
 """Tests for the graceful-shutdown endpoint and Shutdown dashboard markers (stdlib only).
 
 The real power-off is always mocked: spawn_shutdown / subprocess are replaced, so no
@@ -216,6 +217,36 @@ class DashboardHiddenApiRestartTests(unittest.TestCase):
         self.assertIn("'Pi reboot'", html)
         self.assertIn('<i class="vm"></i>Pi reboot', html)
         self.assertIn("var RS='#c026d3',SD='#475569';", html)
+
+
+class DashboardPiMarkersEverywhereTests(unittest.TestCase):
+    def html(self):
+        with open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_every_chart_draws_pi_markers(self):
+        html = self.html()
+        calls = re.findall(r"draw\(cv,panels,\{[^}]*\}\)", html)
+        self.assertEqual(len(calls), 8)  # solar, batt, shore, quad, alt, cerbo, climate (+ climate redraw)
+        for call in calls:
+            self.assertIn("piMarks:true", call)
+        self.assertIn("if(p.restartMarks||opt.piMarks)", html)
+        # Labels only on the top panel of each chart, so small lower panels stay readable.
+        self.assertIn("if(pi!==0)return;", html)
+
+    def test_api_restart_markers_stay_hidden(self):
+        self.assertIn("e.reason!=='api_restart'", self.html())
+
+
+class DashboardClimateHeaderRemovedTests(unittest.TestCase):
+    def test_climate_card_has_no_summary_strips_or_subtitle(self):
+        with open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8") as f:
+            html = f.read()
+        for gone in ("climinfo", "strips:strips", "Inside temperature & setpoint", "Strips show"):
+            self.assertNotIn(gone, html)
+        self.assertIn("<h3>Climate</h3>", html)
+        self.assertIn("climateMarks:true", html)
+        self.assertIn("Dashed markers show when a climate accessory changes state.", html)
 
 
 if __name__ == "__main__":
