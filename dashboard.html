@@ -473,9 +473,12 @@ function applyPayload(j,delta){
   }else D=j;
   return;
  }
+ var wasDown=!!D.downsampled;
  var shift=D.t0-j.t0;
  SERIES.forEach(function(k){if(j[k])D[k]=mergeSeries(D[k],j[k],shift);else if(D[k])rebase(D[k],shift)});
  ['modes','shore','sky','events','restarts','climate_modes','climate_markers','live','alternator','coverage','t0','t1','now','downsampled','hours'].forEach(function(k){if(k in j)D[k]=j[k]});
+ // Merged history keeps the older rows, so it stays downsampled if it was before.
+ if(wasDown)D.downsampled=true;
 }
 function tabQuery(){return (tab&&tab!=='raw')?'&tab='+encodeURIComponent(tab):''}
 function load(opt){

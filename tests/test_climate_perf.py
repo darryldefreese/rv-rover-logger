@@ -261,6 +261,22 @@ class DashboardApiTests(unittest.TestCase):
         self.assertTrue(all(delta["t0"] + t > last - 180 for t in delta["rover"]["t"]))
         self.assertIn("events", delta)
 
+    def test_delta_keeps_downsampled_flag_for_long_ranges(self):
+        # Refresh asks for rows newer than the last one. The slice is tiny, but the
+        # 48 h range it belongs to is downsampled, and the page uses the flag to
+        # decide how far apart points may be before a line is broken.
+        _, full = self.get("/api/dashboard?hours=48&tab=solar")
+        self.assertTrue(full["downsampled"])
+        last = full["t0"] + full["rover"]["t"][-1]
+        _, delta = self.get(f"/api/dashboard?hours=48&tab=solar&since={last - 60}")
+        self.assertTrue(delta["delta"])
+        self.assertLess(len(delta["rover"]["t"]), 10)
+        self.assertTrue(delta["downsampled"])
+        _, day = self.get("/api/dashboard?hours=24&tab=solar")
+        last = day["t0"] + day["rover"]["t"][-1]
+        _, dday = self.get(f"/api/dashboard?hours=24&tab=solar&since={last - 60}")
+        self.assertFalse(dday["downsampled"])
+
     def test_snapshot_still_full(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/snapshot.html?hours=48") as r:
             html = r.read().decode()

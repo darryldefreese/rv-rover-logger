@@ -631,8 +631,14 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
     def pack(s, names, extra_keep=()):
         a, z = _win(s, t0 - 60, t1) if s.get("t") else (0, 0)
         idx = list(range(a, z))
+        window_n = len(idx)
         if since is not None:
             idx = [i for i in idx if s["t"][i] > since]
+        if full and window_n > TARGET_POINTS:
+            # The flag describes the range, not this slice: a delta refresh returns
+            # only a few new rows, but the rows the page already holds for a 48 h+
+            # range are downsampled, and the chart's gap threshold depends on it.
+            out["downsampled"] = True
         if full and len(idx) > TARGET_POINTS:
             # state transitions always kept
             trans = set()
