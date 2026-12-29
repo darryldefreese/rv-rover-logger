@@ -206,5 +206,17 @@ class ShutdownMarkerTests(unittest.TestCase):
         self.assertIn("logger_shutdown:SD", html)
 
 
+class DashboardHiddenApiRestartTests(unittest.TestCase):
+    def test_dashboard_hides_api_restarts_only(self):
+        with open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("D.restarts.filter(function(e){return e.reason!=='api_restart'})", html)
+        self.assertIn("!(e.kind==='logger_restart'&&e.text==='Logger API restarted')", html)
+        self.assertNotIn("'API restart'", html)
+        self.assertIn("'Pi reboot'", html)
+        self.assertIn('<i class="vm"></i>Pi reboot', html)
+        self.assertIn("var RS='#c026d3',SD='#475569';", html)
+
+
 if __name__ == "__main__":
     unittest.main()

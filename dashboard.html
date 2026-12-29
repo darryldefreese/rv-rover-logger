@@ -278,7 +278,7 @@ function draw(cv,panels,opt){
     c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,y+4,tw,15);c.strokeStyle=EV[e.kind];c.strokeRect(lx,y+4,tw,15);c.fillStyle=EV[e.kind];c.textAlign='left';c.fillText(lab,lx+4,y+12);c.font='11px -apple-system,sans-serif'})}
   // logger / Pi restart markers (magenta dashed, label below the shore label row)
   if(p.restartMarks){var placed=[];(D.restarts||[]).forEach(function(e){if(e.t<0||e.t>span)return;var x=X(e.t);var sd=e.reason==='graceful_shutdown',mc=sd?SD:RS;c.save();c.setLineDash(sd?[6,3]:[2,3]);c.strokeStyle=mc;c.lineWidth=1.6;c.beginPath();c.moveTo(x,y);c.lineTo(x,yb);c.stroke();c.restore();
-    var lab=sd?'Shutdown':mob?'Restart':(e.reason==='api_restart'?'API restart':'Pi reboot')+(e.approx?' (approx.)':'');c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
+    var lab=sd?'Shutdown':mob?'Restart':'Pi reboot'+(e.approx?' (approx.)':'');c.font='bold 10.5px -apple-system,sans-serif';var tw=c.measureText(lab).width+8;var lx=x+3+tw>W-R?x-3-tw:x+3;
     var ly=y+22;while(placed.some(function(q){return q.ly===ly&&lx<q.x2+3&&lx+tw>q.x1-3})&&ly+18<yb-15)ly+=18;placed.push({x1:lx,x2:lx+tw,ly:ly});
     c.fillStyle='rgba(255,255,255,.92)';c.fillRect(lx,ly,tw,15);c.strokeStyle=mc;c.strokeRect(lx,ly,tw,15);c.fillStyle=mc;c.textAlign='left';c.fillText(lab,lx+4,ly+8);c.font='11px -apple-system,sans-serif'})}
   function line(s,src,Yf){if(!src||!src.t)return;var t=src.t,a=src[s.k],st=false;c.strokeStyle=s.col;c.lineWidth=s.w||1.6;if(s.dash)c.setLineDash(s.dash);c.beginPath();
@@ -343,7 +343,7 @@ function solarLegend(){
  if(pvwTop)h+=it('#e07b00','PV power (W)');
  if(opts.bv)h+=it('#7b4fc9','Pack voltage (V)',true);
  if(opts.sub){h+='<span><b>Lower panel:</b></span>'+it('#d1495b','Battery net (W)')+it('#2ea043','Shore AC in (W)');if(pvwLow)h+=it('#e07b00','PV power (W)')}
- h+='<span><i class="vm"></i>Logger restart</span>';if((D.restarts||[]).some(function(e){return e.reason==='graceful_shutdown'}))h+='<span><i class="vm" style="border-left-color:'+SD+'"></i>Shutdown (planned)</span>';
+ h+='<span><i class="vm"></i>Pi reboot</span>';if((D.restarts||[]).some(function(e){return e.reason==='graceful_shutdown'}))h+='<span><i class="vm" style="border-left-color:'+SD+'"></i>Shutdown (planned)</span>';
  el.innerHTML=h;
 }
 function batt(){
@@ -406,7 +406,10 @@ function climate(){
  if(u){u.innerHTML=e.length?e.map(function(x){return '<li><time>'+esc(x.label.replace(/, (\d)/,', $1'))+'</time><span><i class="dot" style="background:#1f6fd1"></i>'+esc(x.text)+'</span></li>'}).join(''):'<li class="muted">No climate events in this window.</li>'}
 }
 var views={solar:['c1',solar],batt:['c2',batt],shore:['c3',shore],quad:['c4',quad],alt:['c5',alt],cerbo:['c6',cerbo],climate:['c7',climate]};
-function render(){if(!D)return;kpis();events();if(views[tab])views[tab][1]()}
+function render(){if(!D)return;
+ if(D.restarts)D.restarts=D.restarts.filter(function(e){return e.reason!=='api_restart'});
+ if(D.events)D.events=D.events.filter(function(e){return !(e.kind==='logger_restart'&&e.text==='Logger API restarted')});
+ kpis();events();if(views[tab])views[tab][1]()}
 
 // crosshair
 var tip=$('tip');

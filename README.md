@@ -233,10 +233,12 @@ logged data are never committed.
   those starts whose log line carries the unsynced boot clock (placed at the first logged sample after
   the logging gap, marked approx.), and the current boot from `/proc/stat`.
 - `/api/dashboard` returns `restarts` and adds `kind: "logger_restart"` events. The Solar chart draws
-  each one as a magenta dashed vertical line on both panels, labelled `Pi reboot`, `Pi reboot (approx.)`
-  or `API restart`, with a `Logger restart` entry in the chart legend; the hover tooltip names a restart
+  each Pi reboot as a magenta dashed vertical line on both panels, labelled `Pi reboot` or
+  `Pi reboot (approx.)`, with a `Pi reboot` entry in the chart legend; the hover tooltip names a restart
   when the crosshair is near it, and **Detected power events** lists
-  `Logger restarted (Pi reboot)`, `Logger restarted (Pi reboot, approx.)` or `Logger API restarted`.
+  `Logger restarted (Pi reboot)` or `Logger restarted (Pi reboot, approx.)`.
+  API restarts are still recorded in `logger-restarts.csv` and returned by the API, but the dashboard
+  (live and offline snapshots) does not display them in charts, legends, tooltips, or event lists.
 
 ## ARCO Zeus alternator logger (added 2026-12-23)
 
@@ -344,7 +346,7 @@ instead of losing power mid-write.
 - `SHUTDOWN_DRY_RUN=1` (or `DRY_RUN=1`) records the marker and logs
   `shutdown: DRY RUN, power-off skipped` without powering off. For testing only.
 - Dashboard: a `graceful_shutdown` row is drawn as a slate-gray dashed **Shutdown**
-  marker (magenta dashed lines stay `Pi reboot` / `API restart`). A data gap that
+  marker (magenta dashed lines stay `Pi reboot`). A data gap that
   starts right after a Shutdown marker is a planned RV shutdown; a gap followed by
   a Pi reboot with no Shutdown marker before it is shown as before. The events list
   shows `Pi shut down (planned)` (`kind: "logger_shutdown"`).
