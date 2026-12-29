@@ -273,6 +273,16 @@ def seed_history(path: str, tz, api_log: str, csv_paths, current_boot: int | Non
     return rows
 
 
+def record_graceful_shutdown(path: str, tz, source: str = "rv_remote", now: float | None = None) -> dict:
+    """Append a graceful_shutdown row (fsync via csv_durable) before a requested power-off."""
+    up = uptime_s()
+    row = {"timestamp_et": _fmt(tz, time.time() if now is None else now),
+           "reason": "graceful_shutdown", "boot_id": boot_id(),
+           "uptime_s": "" if up is None else f"{up:.0f}", "source": source}
+    _append(path, [row])
+    return row
+
+
 def record_startup(data_dir: str, tz, api_log: str, csv_paths, log=print) -> threading.Thread:
     """Seed history if needed and record this API start, waiting for a trustworthy clock."""
     path = restarts_path(data_dir)

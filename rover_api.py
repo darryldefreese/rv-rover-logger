@@ -11,6 +11,7 @@ Dashboard (added for the lightweight web front end):
   GET /api/dashboard?hours=  compact columnar JSON (12|24|48|168|all, default 48)
   GET /api/raw?source=&limit=  newest rows of one log (rover|bms|garmin|zeus|cerbo), limit 1-1000
   GET /snapshot.html?hours=    self-contained offline copy of the dashboard (download)
+Graceful shutdown (RV Remote): POST /system/shutdown, GET /system/status.
 Responses are gzip-compressed when the client sends Accept-Encoding: gzip.
 
 Serves the CSV written by rover_logger.py; it never talks to Bluetooth itself.
@@ -33,8 +34,11 @@ from __future__ import annotations
 
 import csv
 import gzip
+import subprocess
+import threading
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -333,6 +337,113 @@ def read_raw(source: str, limit: int) -> dict | None:
             "columns": header, "rows": picked}
 
 
+
+# ---------------------------------------------------------------------------
+# Graceful shutdown (RV Remote "Shut down Pi")
+#
+# POST /system/shutdown with JSON body {"confirm": "shutdown"} records a
+# graceful_shutdown row in logger-restarts.csv, answers 202, and about
+# SHUTDOWN_DELAY_S later runs sync + a passwordless sudo power-off in a detached
+# process. GET /system/status reports uptime and whether shutdown is permitted.
+# SHUTDOWN_DRY_RUN=1 (or DRY_RUN=1) records the row and logs, but never powers off.
+# This only powers off the Pi itself; it never talks to any RV device.
+# ---------------------------------------------------------------------------
+
+SHUTDOWN_DELAY_S = float(os.environ.get("SHUTDOWN_DELAY_S") or "2")
+SHUTDOWN_COMMANDS = (
+    ["sudo", "-n", "/usr/sbin/shutdown", "-h", "now"],
+    ["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
+)
+MAX_SHUTDOWN_BODY = 1024
+_shutdown_lock = threading.Lock()
+_shutdown_pending = False
+
+
+def shutdown_dry_run() -> bool:
+    for key in ("SHUTDOWN_DRY_RUN", "DRY_RUN"):
+        if (os.environ.get(key) or "").strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def _api_log(msg: str) -> None:
+    print(f"[{datetime.now(ET).strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def shutdown_permitted() -> bool:
+    """True if sudo would allow the power-off without a password (checked, never run)."""
+    for cmd in SHUTDOWN_COMMANDS:
+        try:
+            r = subprocess.run(["sudo", "-n", "-l", *cmd[2:]], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0:
+            return True
+    return False
+
+
+def run_shutdown(dry_run: bool, delay_s: float = SHUTDOWN_DELAY_S, log=_api_log) -> bool:
+    """Runs in the detached child: wait, sync, then power off (unless dry run)."""
+    import time
+    time.sleep(max(0.0, delay_s))
+    try:
+        subprocess.run(["sync"], timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if dry_run:
+        log("shutdown: DRY RUN, power-off skipped")
+        return True
+    for cmd in SHUTDOWN_COMMANDS:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"shutdown: {' '.join(cmd)} failed: {exc}")
+            continue
+        if r.returncode == 0:
+            log(f"shutdown: requested via {' '.join(cmd)}")
+            return True
+        log(f"shutdown: {' '.join(cmd)} exited {r.returncode}: {(r.stderr or '').strip()[:200]}")
+    log("shutdown: could not power off (sudoers rule missing?)")
+    return False
+
+
+def spawn_shutdown(dry_run: bool) -> None:
+    """Start the delayed power-off in its own session so it survives this request."""
+    args = [sys.executable, os.path.abspath(__file__), "--shutdown-worker",
+            "1" if dry_run else "0", f"{SHUTDOWN_DELAY_S:g}"]
+    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=None, stderr=None,
+                     start_new_session=True, close_fds=True, cwd=BASE)
+
+
+def request_shutdown(source: str = "rv_remote") -> tuple[int, dict]:
+    """Record the marker, schedule the power-off, return (status, payload)."""
+    global _shutdown_pending
+    dry = shutdown_dry_run()
+    with _shutdown_lock:
+        if _shutdown_pending:
+            return 202, {"ok": True, "status": "shutting_down", "already_pending": True}
+        if not dry and not shutdown_permitted():
+            return 503, {"ok": False, "error": "shutdown not permitted on the Pi"}
+        marker = True
+        try:
+            row = restart_log.record_graceful_shutdown(RESTARTS_CSV_PATH, ET, source=source)
+            _api_log(f"shutdown: recorded graceful_shutdown at {row['timestamp_et']} ET"
+                     + (" (dry run)" if dry else ""))
+        except Exception as exc:
+            marker = False
+            _api_log(f"shutdown: could not record marker: {exc}")
+        try:
+            spawn_shutdown(dry)
+        except OSError as exc:
+            _api_log(f"shutdown: could not start shutdown worker: {exc}")
+            return 500, {"ok": False, "error": "could not start shutdown"}
+        _shutdown_pending = True
+    payload = {"ok": True, "status": "shutting_down", "marker": marker}
+    if dry:
+        payload["dry_run"] = True
+    return 202, payload
+
+
 class RoverHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         # Compact timestamped stdout logging
@@ -447,6 +558,17 @@ class RoverHandler(BaseHTTPRequestHandler):
 
         if path == "/health":
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/system/status":
+            up = restart_log.uptime_s()
+            self._send_json(200, {"ok": True, "uptime_s": None if up is None else int(up),
+                                  "shutdown_pending": _shutdown_pending,
+                                  "shutdown_available": shutdown_dry_run() or shutdown_permitted()})
+            return
+
+        if path == "/system/shutdown":
+            self._send_json(405, {"ok": False, "error": "use POST"})
             return
 
         if path == "/rover/latest":
@@ -599,7 +721,30 @@ class RoverHandler(BaseHTTPRequestHandler):
     def _method_not_allowed(self) -> None:
         self._send_json(405, {"ok": False, "error": "method not allowed"})
 
-    do_POST = _method_not_allowed
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        if path != "/system/shutdown":
+            self._method_not_allowed()
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = -1
+        if length <= 0 or length > MAX_SHUTDOWN_BODY:
+            self._send_json(400, {"ok": False, "error": 'JSON body {"confirm":"shutdown"} required'})
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict) or body.get("confirm") != "shutdown":
+            self._send_json(400, {"ok": False, "error": 'JSON body {"confirm":"shutdown"} required'})
+            return
+        source = body.get("source")
+        source = source if isinstance(source, str) and re.fullmatch(r"[a-z0-9_]{1,32}", source) else "rv_remote"
+        status, payload = request_shutdown(source)
+        self._send_json(status, payload)
+
     do_PUT = _method_not_allowed
     do_PATCH = _method_not_allowed
     do_DELETE = _method_not_allowed
@@ -626,4 +771,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--shutdown-worker":
+        dry = len(sys.argv) > 2 and sys.argv[2] == "1"
+        delay = float(sys.argv[3]) if len(sys.argv) > 3 else SHUTDOWN_DELAY_S
+        sys.exit(0 if run_shutdown(dry, delay) else 1)
     main()

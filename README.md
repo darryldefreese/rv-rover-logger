@@ -324,3 +324,44 @@ Check (and repair) the current CSVs by hand:
 python3 csv_durable.py            # all CSVs in this directory / ROVER_DATA_DIR
 python3 csv_durable.py some.csv   # specific files
 ```
+
+## Graceful Pi shutdown from RV Remote (added 2026-12-29)
+
+RV Remote can tell the Pi it is about to lose power, so the Pi shuts down cleanly
+instead of losing power mid-write.
+
+- `POST /system/shutdown` with JSON body `{"confirm":"shutdown"}` (optional
+  `"source"`, default `rv_remote`). The API appends a `graceful_shutdown` row to
+  `logger-restarts.csv` (fsynced through `csv_durable`), answers **202**
+  `{"ok":true,"status":"shutting_down"}`, and about 2 seconds later a detached
+  worker runs `sync` and then `sudo -n /usr/sbin/shutdown -h now` (falling back to
+  `sudo -n /usr/bin/systemctl poweroff`). A repeat request while one is pending
+  returns 202 with `"already_pending":true` and does not schedule a second one.
+- `GET /system/shutdown` returns 405. A missing or wrong `confirm`, or a missing
+  body, returns 400. If the sudoers rule below is not installed, POST returns 503
+  `shutdown not permitted on the Pi` and nothing is recorded.
+- `GET /system/status` returns `{"ok":true,"uptime_s":...,"shutdown_pending":...,"shutdown_available":...}`.
+- `SHUTDOWN_DRY_RUN=1` (or `DRY_RUN=1`) records the marker and logs
+  `shutdown: DRY RUN, power-off skipped` without powering off. For testing only.
+- Dashboard: a `graceful_shutdown` row is drawn as a slate-gray dashed **Shutdown**
+  marker (magenta dashed lines stay `Pi reboot` / `API restart`). A data gap that
+  starts right after a Shutdown marker is a planned RV shutdown; a gap followed by
+  a Pi reboot with no Shutdown marker before it is shown as before. The events list
+  shows `Pi shut down (planned)` (`kind: "logger_shutdown"`).
+- The Pi stays off after a clean shutdown until its power is cycled. If the button
+  is tapped but the RV is not turned off, the Pi stays off until power is cycled.
+
+One-time setup on the Pi, so the API user may power off without a password
+(validate with `visudo`):
+
+```
+sudo visudo -f /etc/sudoers.d/rv-logger-shutdown
+# contents (replace <user> with the account that runs rover_api.py):
+<user> ALL=(root) NOPASSWD: /usr/sbin/shutdown -h now, /usr/bin/systemctl poweroff
+sudo chmod 440 /etc/sudoers.d/rv-logger-shutdown
+sudo visudo -c
+```
+
+On Debian, `/usr/sbin/shutdown` is a symlink to `systemctl`; sudo matches the
+command as typed, so both paths are listed. Check without powering off:
+`sudo -n -l /usr/sbin/shutdown -h now`.

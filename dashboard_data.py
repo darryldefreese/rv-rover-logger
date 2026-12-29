@@ -867,13 +867,16 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                         text = "Logger restarted (Pi reboot" + (", approx.)" if source == "seed_gap" else ")")
                     elif reason == "api_restart":
                         text = "Logger API restarted"
+                    elif reason == "graceful_shutdown":
+                        text = "Pi shut down (planned)"
                     else:
                         text = "Logger restarted"
                     if t0 <= t <= max(t1, now):
                         restarts.append({"t": t - t0, "reason": reason or "restart",
                                          "approx": source == "seed_gap", "label": _fmt(tz, t), "text": text})
-                        ev.append({"t": t - t0, "ts": t, "kind": "logger_restart", "label": _fmt(tz, t),
-                                   "text": text})
+                        ev.append({"t": t - t0, "ts": t,
+                                   "kind": "logger_shutdown" if reason == "graceful_shutdown" else "logger_restart",
+                                   "label": _fmt(tz, t), "text": text})
         except OSError:
             pass
     restarts.sort(key=lambda e: e["t"])
