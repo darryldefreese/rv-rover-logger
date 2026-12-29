@@ -579,7 +579,7 @@ def climate_markers(cl: dict, t0: int, t1: int) -> list:
             else:
                 emit(t[i], "timberline", "Timberline " + tb_names.get(cur, str(cur)))
         if changed(i, "timberline_zone1"):
-            emit(t[i], "timberline", "Zone Heat On" if cl["timberline_zone1"][i] == 1 else "Zone Heat Off")
+            emit(t[i], "timberline", "Heater On" if cl["timberline_zone1"][i] == 1 else "Heater Off")
         if changed(i, "timberline_hot_water"):
             emit(t[i], "timberline", "Hot Water On" if cl["timberline_hot_water"][i] == 1 else "Hot Water Off")
         if changed(i, "ac_fan_speed"):
@@ -847,7 +847,7 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                 prev = names.get(v[i - 1], v[i - 1])
                 cur = names.get(v[i], v[i])
                 add(t[i], kind, f"{titles[key]} {prev} → {cur}")
-        for key, title in (("timberline_zone1", "Timberline zone heat"), ("timberline_hot_water", "Hot water priority")):
+        for key, title in (("timberline_zone1", "Heater"), ("timberline_hot_water", "Hot water priority")):
             v = cl[key]
             for i in range(1, len(t)):
                 if v[i] is None or v[i - 1] is None or v[i] == v[i - 1]:
