@@ -301,3 +301,26 @@ logged data are never committed.
 - Dashboard: the Solar card shows a Relay 1 pill (`Relay 1: Closed` or `Relay 1: OPEN`). Relay 1 is the wired solar cutoff; Relay 2 is unused.
   A **Victron · Cerbo** tab shows the summary and charts MultiPlus AC in/out W, BMS CCL/CVL,
   and the Relay 1 state. The Cerbo summary still lists Relay 2 as unused. **Raw Data** has a Cerbo source.
+
+## Power-loss hardening (added 2026-12-29)
+
+The Pi can lose power abruptly. `csv_durable.py` protects every CSV the loggers
+append to (`rover`, `bms`, `garmin`, `climate`, `zeus`, `cerbo`, `logger-restarts`):
+
+* Each append flushes and `fsync()`s the file, and `fsync()`s the directory when
+  the CSV is newly created.
+* Before each append, only the last 64 KB of the CSV is checked and any
+  power-cut damage is repaired in place: NUL bytes are removed, a final line
+  without its newline is dropped, and a final line with the wrong field count
+  or an unparseable timestamp is dropped. A repair writes one `repair:` line to
+  that logger's `.log`.
+* The dashboard, API, restart log, power alerts and the Zeus engine check read
+  CSVs with NUL bytes removed and skip unreadable lines, so a damaged tail
+  never breaks them.
+
+Check (and repair) the current CSVs by hand:
+
+```
+python3 csv_durable.py            # all CSVs in this directory / ROVER_DATA_DIR
+python3 csv_durable.py some.csv   # specific files
+```

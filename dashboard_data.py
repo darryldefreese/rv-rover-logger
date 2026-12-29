@@ -11,6 +11,10 @@ import bisect
 import csv
 import math
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import csv_durable  # noqa: E402  (tolerant CSV reading)
 from datetime import datetime, timedelta, timezone
 
 LAT, LON = 33.9562, -83.9880  # Lawrenceville, GA
@@ -103,7 +107,7 @@ def _read_records(path: str, start: int, header: list[str] | None):
         return recs, header, start
     complete = data[:cut + 1]
     offset = start + len(complete)
-    text = complete.decode("utf-8", errors="replace")
+    text = csv_durable.clean_bytes(complete).decode("utf-8", errors="replace")
     for line in text.splitlines():
         if not line.strip():
             continue
@@ -167,6 +171,25 @@ def _build_series(recs: list, cols: dict[str, str], tz) -> dict:
     return out
 
 
+def _tail_check(path: str, offset: int) -> bytes:
+    """Bytes just before the cached offset, to notice an in-place tail repair."""
+    if offset <= 0:
+        return b""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, offset - 64))
+            return f.read(min(64, offset))
+    except OSError:
+        return b""
+
+
+def _prefix_unchanged(path: str, hit: dict) -> bool:
+    """False if a power-loss repair rewrote/truncated the file before the cached offset."""
+    if "check" not in hit:
+        return True
+    return _tail_check(path, hit["offset"]) == hit["check"]
+
+
 def load(path: str, cols: dict[str, str], tz) -> dict:
     """Return {'t': [...unix], 'name': [...values]} sorted by time.
 
@@ -183,7 +206,8 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
     recs = None
     header = None
     offset = 0
-    if hit and hit["ident"] == ident and st.st_size >= hit["offset"] and not (
+    if hit and hit["ident"] == ident and st.st_size >= hit["offset"] and \
+            _prefix_unchanged(path, hit) and not (
             st.st_size == hit["size"] and st.st_mtime_ns != hit["mtime"]):
         if st.st_size == hit["size"] and st.st_mtime_ns == hit["mtime"]:
             return hit["out"]
@@ -204,7 +228,7 @@ def load(path: str, cols: dict[str, str], tz) -> dict:
     out = _build_series(recs, cols, tz)
     _cache[path] = {"ident": ident, "size": st.st_size, "mtime": st.st_mtime_ns,
                     "offset": offset, "header": header, "recs": recs, "out": out,
-                    "cols": tuple(cols)}
+                    "cols": tuple(cols), "check": _tail_check(path, offset)}
     return out
 
 
@@ -830,8 +854,8 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
     restarts = []
     if paths.get("restarts"):
         try:
-            with open(paths["restarts"], "r", encoding="utf-8", newline="") as f:
-                for raw in csv.DictReader(f):
+            with csv_durable.open_csv_text(paths["restarts"]) as f:
+                for raw in csv_durable.safe_rows(csv.DictReader(f)):
                     try:
                         t = int(datetime.strptime((raw.get("timestamp_et") or "").strip(),
                                                   "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz).timestamp())

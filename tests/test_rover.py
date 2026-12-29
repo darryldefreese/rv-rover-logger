@@ -180,6 +180,7 @@ class ConfigTests(unittest.TestCase):
         import shutil
         d = tempfile.mkdtemp(dir=self.tmp.name)
         shutil.copy(os.path.join(ROOT, "rover_logger.py"), d)
+        shutil.copy(os.path.join(ROOT, "csv_durable.py"), d)  # companion module
         return subprocess.run([sys.executable, os.path.join(d, "rover_logger.py")],
                               env=env, capture_output=True, text=True, timeout=30)
 
@@ -194,6 +195,7 @@ class ConfigTests(unittest.TestCase):
         import shutil
         d = tempfile.mkdtemp(dir=self.tmp.name)
         shutil.copy(os.path.join(ROOT, "rover_logger.py"), d)
+        shutil.copy(os.path.join(ROOT, "csv_durable.py"), d)  # companion module
         with open(os.path.join(d, "config.env"), "w") as f:
             f.write("ROVER_BT2_MAC=not-a-mac\n")
         env = {k: v for k, v in os.environ.items() if k not in self.KEYS}
@@ -218,11 +220,14 @@ class ConfigTests(unittest.TestCase):
         os.environ["ROVER_API_HOST"] = "127.0.0.1"
         try:
             mod = importlib.reload(rover_logger)
-            self.assertEqual(mod.CSV_PATH, os.path.join(self.tmp.name, "rover-1min.csv"))
+            # A config.env that pins ROVER_CSV_PATH (as on the Pi) wins over ROVER_DATA_DIR.
+            self.assertEqual(mod.CSV_PATH, os.path.abspath(os.environ.get("ROVER_CSV_PATH")
+                                                          or os.path.join(self.tmp.name, "rover-1min.csv")))
             self.assertEqual(mod.LOG_PATH, os.path.join(self.tmp.name, "logger.log"))
             self.assertEqual(str(mod.TZ), "UTC")
             api = importlib.reload(rover_api)
-            self.assertEqual(api.CSV_PATH, os.path.join(self.tmp.name, "rover-1min.csv"))
+            self.assertEqual(api.CSV_PATH, os.path.abspath(os.environ.get("ROVER_CSV_PATH")
+                                                          or os.path.join(self.tmp.name, "rover-1min.csv")))
             self.assertEqual(api.PORT, 9999)
             self.assertEqual(api.HOST, "127.0.0.1")
             os.environ["ROVER_CSV_PATH"] = os.path.join(self.tmp.name, "custom.csv")

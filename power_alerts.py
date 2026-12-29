@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+import csv_durable  # noqa: E402  (tolerant CSV reading)
 CONFIG = os.path.join(BASE, "ntfy_config.json")
 STATE = os.path.join(BASE, "power_alerts_state.json")
 LOCK = os.path.join(BASE, ".power_alerts.lock")
@@ -92,9 +94,9 @@ def tail_rows(path, max_bytes=65536):
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - max_bytes))
-            data = f.read().decode("utf-8", "replace")
-        with open(path, "r", newline="") as f:
-            header = f.readline().strip()
+            data = csv_durable.clean_bytes(f.read()).decode("utf-8", "replace")
+        with open(path, "rb") as f:
+            header = csv_durable.clean_bytes(f.readline()).decode("utf-8", "replace").strip()
     except OSError:
         return []
     lines = data.splitlines()
@@ -109,7 +111,7 @@ def tail_rows(path, max_bytes=65536):
         return []
     reader = csv.DictReader([header] + rows)
     out = []
-    for r in reader:
+    for r in csv_durable.safe_rows(reader):
         try:
             r["_t"] = dt.datetime.strptime(r.get("timestamp_et", "").strip(), TS_FMT)
         except (ValueError, AttributeError):

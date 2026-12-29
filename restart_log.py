@@ -25,6 +25,7 @@ Nothing here talks to any device.
 from __future__ import annotations
 
 import csv
+import csv_durable  # durable append + power-loss repair
 import os
 import re
 import subprocess
@@ -93,7 +94,7 @@ def newest_csv_epoch(csv_paths, tz) -> int | None:
                 f.seek(0, 2)
                 size = f.tell()
                 f.seek(max(0, size - 65536))
-                tail = f.read().decode("utf-8", "replace").splitlines()
+                tail = csv_durable.clean_bytes(f.read()).decode("utf-8", "replace").splitlines()
         except OSError:
             continue
         for line in reversed(tail[-200:]):
@@ -122,11 +123,11 @@ def read_rows(path: str) -> list[dict]:
         return []
     out = []
     try:
-        with open(path, "r", encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
+        with csv_durable.open_csv_text(path) as f:
+            for r in csv_durable.safe_rows(csv.DictReader(f)):
                 if (r.get("timestamp_et") or "").strip():
                     out.append({k: (r.get(k) or "").strip() for k in HEADER})
-    except OSError:
+    except (OSError, csv.Error):
         return []
     return out
 
@@ -134,13 +135,7 @@ def read_rows(path: str) -> list[dict]:
 def _append(path: str, rows: list[dict]) -> None:
     if not rows:
         return
-    new = not os.path.exists(path) or os.path.getsize(path) == 0
-    with open(path, "a", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(HEADER)
-        for r in rows:
-            w.writerow([r.get(k, "") for k in HEADER])
+    csv_durable.append_rows(path, [[r.get(k, "") for k in HEADER] for r in rows], HEADER)
 
 
 def _fmt(tz, t: float) -> str:
@@ -186,8 +181,8 @@ def _csv_times(paths, tz) -> list[int]:
     ts = set()
     for p in paths:
         try:
-            with open(p, "r", encoding="utf-8", newline="") as f:
-                for r in csv.DictReader(f):
+            with csv_durable.open_csv_text(p) as f:
+                for r in csv_durable.safe_rows(csv.DictReader(f)):
                     t = _epoch(tz, r.get("timestamp_et") or "")
                     if t is not None:
                         ts.add(t)
@@ -271,7 +266,10 @@ def seed_history(path: str, tz, api_log: str, csv_paths, current_boot: int | Non
         w.writerow(HEADER)
         for r in rows:
             w.writerow([r.get(k, "") for k in HEADER])
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+    csv_durable._fsync_dir(path)
     return rows
 
 

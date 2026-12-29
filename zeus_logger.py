@@ -62,6 +62,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+import csv_durable  # noqa: E402  (durable append + power-loss repair)
+
+
 def load_config_env(path):
     """Load KEY=VALUE pairs from config.env without overriding real env vars.
 
@@ -150,10 +154,10 @@ def garmin_engine_state(path=None, now=None):
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 4096))
-            tail = f.read().decode("utf-8", "replace")
-        with open(path, "r", newline="") as f:
-            header = next(csv.reader(f))
-    except (OSError, StopIteration):
+            tail = csv_durable.clean_bytes(f.read()).decode("utf-8", "replace")
+        with open(path, "rb") as f:
+            header = next(csv.reader([csv_durable.clean_bytes(f.readline()).decode("utf-8", "replace")]))
+    except (OSError, StopIteration, csv.Error):
         return "unknown", "garmin csv missing"
     lines = [ln for ln in tail.splitlines() if ln.strip()]
     if size > 4096 and lines:
@@ -316,12 +320,7 @@ async def pull():
 
 
 def append_row(row):
-    new = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
-    with open(CSV_PATH, "a", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(HEADER)
-        w.writerow(row)
+    new = csv_durable.append_rows(CSV_PATH, [row], HEADER, log)
     if new:
         try:
             os.chmod(CSV_PATH, 0o644)

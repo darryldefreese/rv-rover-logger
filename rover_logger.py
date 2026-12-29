@@ -17,6 +17,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+import csv_durable  # noqa: E402  (durable append + power-loss repair)
 
 
 def load_config_env(path=None):
@@ -242,13 +244,7 @@ def row_from(b1, b2, ts, conn_total):
 
 
 def append_row(row):
-    os.makedirs(os.path.dirname(CSV_PATH) or ".", exist_ok=True)
-    new = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
-    with open(CSV_PATH, "a", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(HEADER)
-        w.writerow(row)
+    new = csv_durable.append_rows(CSV_PATH, [row], HEADER, log)
     if new:
         try:
             os.chmod(CSV_PATH, 0o644)

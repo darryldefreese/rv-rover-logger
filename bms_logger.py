@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
+import csv_durable  # noqa: E402  (durable append + power-loss repair)
 try:
     from rover_logger import load_config_env
     load_config_env(os.path.join(BASE, "config.env"))
@@ -256,12 +257,7 @@ def build_row(col, ts, connect_s, listen_s):
 
 
 def append_row(row):
-    new = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
-    with open(CSV_PATH, "a", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(HEADER)
-        w.writerow(row)
+    new = csv_durable.append_rows(CSV_PATH, [row], HEADER, log)
     if new:
         try:
             os.chmod(CSV_PATH, 0o644)

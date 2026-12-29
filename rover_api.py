@@ -46,6 +46,7 @@ from zoneinfo import ZoneInfo
 from rover_logger import load_config_env
 import dashboard_data  # shared config.env loader (stdlib only)
 import restart_log
+import csv_durable  # tolerant CSV reading (NUL bytes / bad lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 load_config_env(os.path.join(BASE, "config.env"))
@@ -101,9 +102,9 @@ def read_all_rows() -> list[dict]:
     if not os.path.exists(CSV_PATH):
         return []
     rows: list[dict] = []
-    with open(CSV_PATH, "r", encoding="utf-8", newline="") as f:
+    with csv_durable.open_csv_text(CSV_PATH) as f:
         reader = csv.DictReader(f)
-        for raw in reader:
+        for raw in csv_durable.safe_rows(reader):
             parsed = parse_row(raw)
             if parsed is not None:
                 rows.append(parsed)
@@ -163,8 +164,8 @@ def read_bms_latest() -> dict | None:
     if not os.path.exists(BMS_CSV_PATH):
         return None
     last = None
-    with open(BMS_CSV_PATH, "r", encoding="utf-8", newline="") as f:
-        for raw in csv.DictReader(f):
+    with csv_durable.open_csv_text(BMS_CSV_PATH) as f:
+        for raw in csv_durable.safe_rows(csv.DictReader(f)):
             if (raw.get("timestamp_et") or "").strip():
                 last = raw
     if last is None:
@@ -198,8 +199,8 @@ def read_garmin_latest() -> dict | None:
     if not os.path.exists(GARMIN_CSV_PATH):
         return None
     last = None
-    with open(GARMIN_CSV_PATH, "r", encoding="utf-8", newline="") as f:
-        for raw in csv.DictReader(f):
+    with csv_durable.open_csv_text(GARMIN_CSV_PATH) as f:
+        for raw in csv_durable.safe_rows(csv.DictReader(f)):
             if (raw.get("timestamp_et") or "").strip():
                 last = raw
     if last is None:
@@ -223,8 +224,8 @@ def read_zeus_latest() -> dict | None:
     if not os.path.exists(ZEUS_CSV_PATH):
         return None
     last = None
-    with open(ZEUS_CSV_PATH, "r", encoding="utf-8", newline="") as f:
-        for raw in csv.DictReader(f):
+    with csv_durable.open_csv_text(ZEUS_CSV_PATH) as f:
+        for raw in csv_durable.safe_rows(csv.DictReader(f)):
             if (raw.get("timestamp_et") or "").strip():
                 last = raw
     if last is None:
@@ -252,8 +253,8 @@ def read_cerbo_latest() -> dict | None:
     if not os.path.exists(CERBO_CSV_PATH):
         return None
     last = None
-    with open(CERBO_CSV_PATH, "r", encoding="utf-8", newline="") as f:
-        for raw in csv.DictReader(f):
+    with csv_durable.open_csv_text(CERBO_CSV_PATH) as f:
+        for raw in csv_durable.safe_rows(csv.DictReader(f)):
             if (raw.get("timestamp_et") or "").strip():
                 last = raw
     if last is None:
@@ -317,8 +318,8 @@ def read_raw(source: str, limit: int) -> dict | None:
         return None
     if not os.path.exists(path):
         return {"ok": False, "error": "csv not found"}
-    with open(path, "r", encoding="utf-8", newline="") as f:
-        rows = [r for r in csv.reader(f) if r and any(x.strip() for x in r)]
+    with csv_durable.open_csv_text(path) as f:
+        rows = [r for r in csv_durable.safe_rows(csv.reader(f)) if r and any(x.strip() for x in r)]
     if not rows:
         return {"ok": True, "source": source, "columns": [], "rows": [], "total": 0}
     header, body = rows[0], rows[1:]
