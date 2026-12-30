@@ -407,8 +407,16 @@ function bind(cv){
   if(g){var s=near(g,'shore_connected',o);row('Shore',s==null?'no data':(s==1?'ON ':'off ')+n(near(g,'shore_w',o))+' W · charger in '+n(near(g,'ac_input_w',o))+' W')}
   var tol=Math.max(180,(D.t1-D.t0)/120);(D.restarts||[]).forEach(function(e){if(Math.abs(e.t-o)<=tol)h+='<br><span style="color:'+(e.reason==='graceful_shutdown'?'#cbd5e1':'#f0a0ff')+'">'+(e.reason==='graceful_shutdown'?'⏻':'↻')+' '+esc(e.text)+' · '+esc(e.label.replace(/^\w+, /,''))+'</span>'});
   tip.innerHTML=h;tip.style.display='block';
-  var tx=pt.clientX+14,ty=pt.clientY+14;if(tx+tip.offsetWidth>innerWidth-4)tx=pt.clientX-tip.offsetWidth-10;if(ty+tip.offsetHeight>innerHeight-4)ty=pt.clientY-tip.offsetHeight-10;
-  tip.style.left=Math.max(2,tx)+'px';tip.style.top=Math.max(2,ty)+'px';if(e.touches)e.preventDefault()}
+  var X=pt.clientX,Y=pt.clientY,tw=tip.offsetWidth,th=tip.offsetHeight,tx,ty;
+  if(e.touches){ // touch: keep the box clear of the fingertip: above if it fits, else beside, else below
+   if(Y-76-th>=2){ty=Y-76-th;tx=X-tw/2}
+   else{ty=Y-th/2;
+    if(X-22-tw>=2)tx=X-22-tw;else if(X+22+tw<=innerWidth-2)tx=X+22;
+    else if(innerHeight-th-2-Y>=76){ty=Y+76;tx=X-tw/2}
+    else tx=X-22-tw>=innerWidth-2-(X+22)?X-22-tw:X+22}
+   tx=Math.max(2,Math.min(tx,innerWidth-tw-2));ty=Math.max(2,Math.min(ty,innerHeight-th-2))}
+  else{tx=X+14;ty=Y+14;if(tx+tw>innerWidth-4)tx=X-tw-10;if(ty+th>innerHeight-4)ty=Y-th-10;tx=Math.max(2,tx);ty=Math.max(2,ty)}
+  tip.style.left=tx+'px';tip.style.top=ty+'px';if(e.touches)e.preventDefault()}
  function lv(){tip.style.display='none';if(cv._cx!=null){cv._cx=null;views[tab][1]()}}
  cv.addEventListener('mousemove',mv);cv.addEventListener('mouseleave',lv);
  cv.addEventListener('touchstart',mv,{passive:false});cv.addEventListener('touchmove',mv,{passive:false});cv.addEventListener('touchend',lv)}
