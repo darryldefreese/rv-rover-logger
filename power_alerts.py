@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only power-source push alerts for the RV via ntfy.
 
-Reads the latest rows of the three local 1-minute CSV logs (garmin, bms,
-rover) and sends an ntfy push when shore power, or non-shore / non-solar
-(alternator / aux) charging, comes online or goes offline.
+Reads the latest rows of the local 1-minute CSV logs (garmin, bms, rover,
+cerbo) and sends an ntfy push when shore power, or non-shore / non-solar
+(alternator / aux) charging, comes online or goes offline. It also alerts on
+BMS charge disabling / resuming, BMS alarms, and a full battery.
 
 It never connects to Garmin, the BMS, the Rover or Homebridge, and never
 writes any of their files. The private ntfy topic lives only in the local
@@ -15,9 +16,11 @@ Usage:
   power_alerts.py --dry-run  evaluate and print, but send nothing / save nothing
 """
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import sys
 import tempfile
@@ -34,6 +37,7 @@ LOGS = {
     "garmin": os.path.join(BASE, "garmin-1min.csv"),
     "bms": os.path.join(BASE, "bms-1min.csv"),
     "rover": os.path.join(BASE, "rover-1min.csv"),
+    "cerbo": os.path.join(BASE, "cerbo-1min.csv"),
 }
 DASHBOARD_URL = "http://homebridge.tail21e88.ts.net:8582/"
 FRESH_S = 5 * 60
@@ -193,13 +197,17 @@ def save_state(st):
 
 
 class Snap:
-    """Latest fresh readings from the three logs."""
+    """Latest fresh readings from the logs."""
 
     def __init__(self):
         self.now = now_et()
         self.g, self.g_last = latest_fresh("garmin", self.now)
         self.b, self.b_last = latest_fresh("bms", self.now)
         self.r, self.r_last = latest_fresh("rover", self.now)
+        if "cerbo" in LOGS:
+            self.c, self.c_last = latest_fresh("cerbo", self.now)
+        else:
+            self.c, self.c_last = None, None
 
     # Garmin
     @property
@@ -393,6 +401,212 @@ def alt_offline_msg(s):
     return "\n".join(lines)
 
 
+# Lithionics fault / cutoff flags from bms_logger.STATUS_BITS. Other flags are
+# informational (AUX Contacts State, AC Power Present, reserve states, etc.).
+# "Charge Disable State" has its own BMS Charging Disabled / Resumed alerts.
+BMS_FAULT_FLAGS = (
+    "High Voltage State",
+    "OptoLoop Cell Loop open",
+    "Low Voltage State",
+    "Battery Protection State",
+    "AUX Contacts Error",
+    "Pre-charge Error",
+    "Contactor Flutter",
+    "TSM Charger Error",
+    "External Temp Sensor Error",
+    "High Temperature State",
+    "Low Temperature State",
+    "Overcurrent State",
+)
+BATTERY_FULL_RESET_SOC = 95.0
+
+
+def text_of(row, key):
+    if not row:
+        return ""
+    v = row.get(key)
+    return "" if v is None else str(v).strip()
+
+
+def finite(row, key):
+    v = num(text_of(row, key))
+    if v is None or not math.isfinite(v):
+        return None
+    return v
+
+
+def binary(row, key):
+    v = finite(row, key)
+    if v == 1:
+        return True
+    if v == 0:
+        return False
+    return None
+
+
+def bms_flags(row):
+    return [x.strip() for x in text_of(row, "status_flags").split(";") if x.strip()]
+
+
+def bms_faults(row):
+    faults = {f.lower() for f in BMS_FAULT_FLAGS}
+    return [f for f in bms_flags(row) if f.lower() in faults]
+
+
+def charge_signals(s):
+    b, c = s.b, s.c
+    allow = None
+    if c is not None and "bms_allow_to_charge" in c and c.get("bms_allow_to_charge") is not None:
+        # This Lithionics BMS normally leaves Allow-to-Charge blank.
+        v = text_of(c, "bms_allow_to_charge")
+        if v == "0":
+            allow = True
+        elif v in ("", "1"):
+            allow = False
+    return {
+        "BMS charge_disabled=1": binary(b, "charge_disabled"),
+        "Cerbo system_charge_disabled=1": binary(c, "system_charge_disabled"),
+        "Cerbo bms_allow_to_charge=0": allow,
+    }
+
+
+def alarm_signals(s):
+    b, c = s.b, s.c
+    bms_alarm = None
+    if b is not None and b.get("status_flags") is not None:
+        bms_alarm = ["BMS: " + f for f in bms_faults(b)]
+    cerbo_alarm = None
+    active = binary(c, "bms_alarm_active")
+    if active is not None:
+        names = [x.strip() for x in text_of(c, "bms_alarms").split(";") if x.strip()]
+        cerbo_alarm = ["Cerbo: " + n for n in (names or ["BMS alarm"])] if active else []
+    return {"bms": bms_alarm, "cerbo": cerbo_alarm}
+
+
+def full_soc(s):
+    """Use fresh BMS SOC, falling back to fresh Cerbo SOC only if needed."""
+    v = finite(s.b, "soc_pct")
+    if v is not None:
+        return v, "BMS"
+    v = finite(s.c, "bms_soc_pct")
+    if v is not None:
+        return v, "Cerbo"
+    return None, None
+
+
+def bms_context(s, include_flags=True):
+    b, c = s.b, s.c
+
+    def pick(bk, ck):
+        v = finite(b, bk)
+        return v if v is not None else finite(c, ck)
+
+    soc, _ = full_soc(s)
+    parts = ["SOC %s" % fmt(soc, "%", 0),
+             fmt(pick("pack_v", "bms_v"), " V", 1),
+             fmt(pick("current_a", "bms_a"), " A", 1, signed=True)]
+    lines = ["Battery: " + ", ".join(parts)]
+    cell = finite(b, "cell_max_v")
+    if cell is not None:
+        lines[0] += ", peak cell " + fmt(cell, " V", 3)
+    if include_flags:
+        flags = bms_flags(b)
+        if flags:
+            lines.append("BMS status: " + "; ".join(flags))
+    return lines
+
+
+def update_condition(st, key, signals, on, off, context, s):
+    """Track each source's last fresh value. Stale/missing sources cannot
+    trigger an alert or clear a condition that they previously reported."""
+    sources_key = key + "_sources"
+    previous = dict(st.get(sources_key) or {})
+
+    if key not in st:
+        known = {k: v for k, v in signals.items() if v is not None}
+        if known:
+            st[sources_key] = known
+            st[key] = any(bool(v) for v in known.values())
+            st[key + "_details"] = flatten(known)
+            log("seeded %s=%s (no alert)" % (key, st[key]))
+        return None
+
+    current = dict(previous)
+    for k, v in signals.items():
+        if v is not None:
+            current[k] = v
+
+    st[sources_key] = current
+    active = any(bool(v) for v in current.values())
+    was = bool(st.get(key))
+    details = flatten(current)
+
+    if active == was:
+        if active:
+            st[key + "_details"] = details
+        return None
+
+    title, label, tags, prio = on if active else off
+    shown = details if active else list(st.get(key + "_details") or [])
+    lines = []
+    if shown:
+        lines.append(("%s: " % label) + "; ".join(shown))
+    lines.extend(context)
+    lines.append(s.stamp())
+    if active:
+        st[key + "_details"] = details
+    else:
+        st[key + "_details"] = []
+    st[key] = True if active else False
+    return (title, "\n".join(lines), tags, prio)
+
+
+def flatten(signals):
+    out = []
+    for k, v in signals.items():
+        if isinstance(v, list):
+            out.extend(v)
+        elif v:
+            out.append(k)
+    return out
+
+
+def evaluate_bms(s, st):
+    alerts = []
+    charge = update_condition(
+        st, "bms_charge_disabled", charge_signals(s),
+        ("BMS Charging Disabled", "Source", "warning,battery", "high"),
+        ("BMS Charging Resumed", "Previously disabled by", "white_check_mark,battery", None),
+        bms_context(s), s)
+    if charge:
+        alerts.append(charge)
+
+    alarm = update_condition(
+        st, "bms_alarm_active", alarm_signals(s),
+        ("BMS Alarm Active", "Alarms", "warning,rotating_light", "high"),
+        ("BMS Alarm Cleared", "Cleared alarms", "white_check_mark,battery", None),
+        bms_context(s, include_flags=False), s)
+    if alarm:
+        alerts.append(alarm)
+
+    soc, src = full_soc(s)
+    if soc is not None:
+        if "battery_full_notified" not in st:
+            st["battery_full_notified"] = soc >= 100
+            log("seeded battery_full_notified=%s (no alert)" % st["battery_full_notified"])
+        elif st["battery_full_notified"]:
+            if soc <= BATTERY_FULL_RESET_SOC:
+                st["battery_full_notified"] = False
+        elif soc >= 100:
+            st["battery_full_notified"] = True
+            lines = bms_context(s, include_flags=False)
+            lines.append("Source: " + src)
+            lines.append(s.stamp())
+            alerts.append(("Battery Full (100%)", "\n".join(lines),
+                           "battery,white_check_mark", None))
+    return alerts
+
+
 def evaluate(cfg, dry=False):
     s = Snap()
     st = load_state()
@@ -417,6 +631,7 @@ def evaluate(cfg, dry=False):
             "seeded_et": s.now.strftime(TS_FMT),
             "updated_et": s.now.strftime(TS_FMT),
         }
+        evaluate_bms(s, st)
         if not dry:
             save_state(st)
         log("seeded state (no alert): shore_online=%s alternator_online=%s net_a=%s" % (shore, alt_on, fmt(net, signed=True)))
@@ -477,9 +692,21 @@ def evaluate(cfg, dry=False):
     if s.bms_ts is not None:
         st["last_bms_ts"] = s.bms_ts
 
+    alerts.extend(evaluate_bms(s, st))
+
+    # Several BMS notifications can coincide (for example, a full battery
+    # and a charge cutoff). Send simultaneous pushes in parallel so the
+    # one-minute cron job's 20-second timeout is less likely to expire
+    # before the state is saved.
     ok_all = True
-    for title, body, tags, prio in alerts:
-        ok_all = send_ntfy(cfg, title, body, tags, prio, dry=dry) and ok_all
+    if len(alerts) > 1 and not dry:
+        with ThreadPoolExecutor(max_workers=len(alerts)) as pool:
+            results = list(pool.map(
+                lambda a: send_ntfy(cfg, a[0], a[1], a[2], a[3], dry=False), alerts))
+        ok_all = all(results)
+    else:
+        for title, body, tags, prio in alerts:
+            ok_all = send_ntfy(cfg, title, body, tags, prio, dry=dry) and ok_all
 
     st["updated_et"] = s.now.strftime(TS_FMT)
     st["last_seen"] = {
@@ -491,10 +718,16 @@ def evaluate(cfg, dry=False):
         "engine_rpm": s.engine_rpm,
         "solar_a": s.solar_a,
         "solar_assumed_zero": s.solar_a is None,
-        "fresh": {"garmin": bool(s.g), "bms": bool(s.b), "rover": bool(s.r)},
+        "fresh": {"garmin": bool(s.g), "bms": bool(s.b), "rover": bool(s.r), "cerbo": bool(s.c)},
     }
     if not dry:
         save_state(st)
+    if dry:
+        soc_now, soc_src = full_soc(s)
+        log("DRY-RUN battery: soc=%s src=%s bms_charge_disabled=%s bms_alarm_active=%s battery_full_notified=%s fresh b/c=%s/%s" % (
+            fmt(soc_now, "%", 0), soc_src or "none", st.get("bms_charge_disabled"),
+            st.get("bms_alarm_active"), st.get("battery_full_notified"),
+            int(bool(s.b)), int(bool(s.c))))
     if not alerts:
         log("ok: shore=%s alternator=%s net_a=%s src=%s rpm=%s fresh g/b/r=%s/%s/%s" % (
             shore, st.get("alternator_online"), fmt(net, signed=True), s.charge_src or "none",
@@ -518,7 +751,7 @@ def test(cfg):
         shore_txt,
         battery_line(s) + (", %s (%s)" % (fmt(s.charge_a, " A", 1, signed=True), s.charge_src)
                            if s.charge_a is not None else ""),
-        "Alerts on: Shore Power Online/Offline, Alternator/Aux Charging Online/Offline (solar excluded).",
+        "Alerts on: Shore Power Online/Offline, Alternator/Aux Charging Online/Offline (solar excluded), BMS Charging Disabled/Resumed, BMS Alarm Active/Cleared, Battery Full (100%).",
         "Tap to open the RV Power Logger dashboard.",
         s.stamp(),
     ])

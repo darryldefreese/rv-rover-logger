@@ -279,6 +279,19 @@ logged data are never committed.
   notes "0.0 A (Rover unavailable)" in that case.
 
 
+## Power alerts: BMS and full battery (2026-12-30)
+
+- `power_alerts.py` also reads `cerbo-1min.csv` alongside `bms-1min.csv`.
+- **BMS Charging Disabled** / **BMS Charging Resumed**: charging is disabled when the BMS reports
+  `charge_disabled=1`, or the Cerbo reports `system_charge_disabled=1` or an explicit
+  `bms_allow_to_charge=0`. A blank Allow-to-Charge value is ignored.
+- **BMS Alarm Active** / **BMS Alarm Cleared**: triggered by a Cerbo BMS alarm or a Lithionics
+  fault/cutoff flag. Informational flags such as `AUX Contacts State` do not trigger an alarm.
+- **Battery Full (100%)**: uses fresh BMS SOC, or Cerbo SOC if the BMS is unavailable. It will not
+  notify again until SOC drops to 95% or lower and returns to 100%.
+- Logs older than five minutes are ignored, and each source retains its last known condition.
+  New alert state is initialized silently from current readings when upgrading.
+
 ## Victron Cerbo GX logger (added 2026-12-25)
 
 - `cerbo_logger.py`: strictly read-only 1-minute logger for the Cerbo GX. It logs in to the
