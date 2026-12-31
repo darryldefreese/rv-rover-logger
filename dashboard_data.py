@@ -612,8 +612,6 @@ def climate_markers(cl: dict, t0: int, t1: int) -> list:
                 emit(t[i], "timberline", "Timberline On" + (f" ({tb_names[cur]})" if cur in tb_names else ""))
             else:
                 emit(t[i], "timberline", "Timberline " + tb_names.get(cur, str(cur)))
-        if changed(i, "timberline_zone1"):
-            emit(t[i], "timberline", "Heater On" if cl["timberline_zone1"][i] == 1 else "Heater Off")
         if changed(i, "timberline_hot_water"):
             emit(t[i], "timberline", "Hot Water On" if cl["timberline_hot_water"][i] == 1 else "Hot Water Off")
         if changed(i, "ac_fan_speed"):
