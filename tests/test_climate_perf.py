@@ -352,7 +352,8 @@ class LabelTests(unittest.TestCase):
         self.assertIn("c.fillText('Rover mode',L-4,y+mh/2)", html)
         self.assertIn("stripLabs", html)
         self.assertIn('data-t="climate"', html)
-        self.assertNotIn("weather", html.lower())
+        self.assertNotIn('data-t="weather"', html.lower())
+        self.assertIn("outside_temp_f", html)
 
 
 if __name__ == "__main__":

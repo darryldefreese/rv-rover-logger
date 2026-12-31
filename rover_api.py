@@ -150,6 +150,15 @@ CERBO_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("CERBO_CSV_PATH") or os.path.join(_data_dir(), "cerbo-1min.csv")))
 CLIMATE_CSV_PATH = os.path.abspath(os.path.expanduser(
     os.environ.get("CLIMATE_CSV_PATH") or os.path.join(_data_dir(), "climate-1min.csv")))
+MERCEDES_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("MERCEDES_CSV_PATH") or os.path.join(_data_dir(), "mercedes-1hr.csv")))
+MERCEDES_LATEST_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("MERCEDES_LATEST_PATH") or os.path.join(_data_dir(), "mercedes-latest.json")))
+WEATHER_CSV_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("WEATHER_CSV_PATH") or os.path.join(_data_dir(), "weather-1hr.csv")))
+WEATHER_LATEST_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("WEATHER_LATEST_PATH") or os.path.join(_data_dir(), "weather-latest.json")))
+MERCEDES_STALE_SECONDS = 9 * 3600  # allows 7-hour overnight quiet window + buffer
 
 
 def _num(v: str):
@@ -285,7 +294,88 @@ SNAPSHOT_RAW_ROWS = 250  # newest rows per source embedded for the offline Raw D
 def _paths() -> dict:
     return {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
             "cerbo": CERBO_CSV_PATH, "restarts": RESTARTS_CSV_PATH,
-            "climate": CLIMATE_CSV_PATH}
+            "climate": CLIMATE_CSV_PATH, "weather": WEATHER_CSV_PATH}
+
+
+_FORBIDDEN_MB_KEYS = {"access_token", "refresh_token", "token", "vin", "fin", "device_guid", "password"}
+
+
+def _sanitize_mercedes(obj):
+    if isinstance(obj, dict):
+        return {k: _sanitize_mercedes(v) for k, v in obj.items() if k.lower() not in _FORBIDDEN_MB_KEYS}
+    if isinstance(obj, list):
+        return [_sanitize_mercedes(x) for x in obj]
+    return obj
+
+
+def _age_seconds(ts_str: str | None) -> int | None:
+    if not ts_str:
+        return None
+    try:
+        dt = datetime.strptime(ts_str.strip(), "%Y-%m-%d %H:%M:%S").replace(tzinfo=ET)
+        return max(0, int((datetime.now(ET) - dt).total_seconds()))
+    except ValueError:
+        return None
+
+
+def read_weather_latest() -> dict | None:
+    if os.path.exists(WEATHER_LATEST_PATH):
+        try:
+            with open(WEATHER_LATEST_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("timestamp_et"):
+                return {
+                    "timestamp_et": data.get("timestamp_et"),
+                    "age_s": _age_seconds(data.get("timestamp_et")),
+                    "outside_temp_f": data.get("outside_temp_f"),
+                    "outside_humidity_pct": data.get("outside_humidity_pct"),
+                    "cloud_cover_pct": data.get("cloud_cover_pct"),
+                    "weather_code": data.get("weather_code"),
+                }
+        except (OSError, ValueError):
+            pass
+    if not os.path.exists(WEATHER_CSV_PATH):
+        return None
+    last = None
+    with csv_durable.open_csv_text(WEATHER_CSV_PATH) as f:
+        for row in csv_durable.safe_rows(csv.DictReader(f)):
+            if (row.get("timestamp_et") or "").strip():
+                last = row
+    if not last:
+        return None
+    ts = last["timestamp_et"].strip()
+    return {
+        "timestamp_et": ts,
+        "age_s": _age_seconds(ts),
+        "outside_temp_f": _num(last.get("outside_temp_f")),
+        "outside_humidity_pct": _num(last.get("outside_humidity_pct")),
+        "cloud_cover_pct": _num(last.get("cloud_cover_pct")),
+        "weather_code": _num(last.get("weather_code")),
+    }
+
+
+def read_mercedes_latest() -> dict | None:
+    mb = None
+    if os.path.exists(MERCEDES_LATEST_PATH):
+        try:
+            with open(MERCEDES_LATEST_PATH, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                mb = _sanitize_mercedes(raw)
+        except (OSError, ValueError):
+            mb = None
+    weather = read_weather_latest()
+    if mb is None and weather is None:
+        return None
+    payload: dict = {}
+    if mb is not None:
+        payload.update(mb)
+        age = _age_seconds(mb.get("timestamp_et"))
+        payload["age_s"] = age
+        payload["stale"] = (age is None) or (age > MERCEDES_STALE_SECONDS)
+    if weather is not None:
+        payload["weather"] = weather
+    return payload
 
 
 def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
@@ -316,7 +406,8 @@ def build_snapshot(hours_raw: str) -> tuple[bytes, str]:
 
 def read_raw(source: str, limit: int) -> dict | None:
     paths = {"rover": CSV_PATH, "bms": BMS_CSV_PATH, "garmin": GARMIN_CSV_PATH, "zeus": ZEUS_CSV_PATH,
-             "cerbo": CERBO_CSV_PATH, "climate": CLIMATE_CSV_PATH}
+             "cerbo": CERBO_CSV_PATH, "climate": CLIMATE_CSV_PATH,
+             "mercedes": MERCEDES_CSV_PATH, "weather": WEATHER_CSV_PATH}
     path = paths.get(source)
     if path is None:
         return None
@@ -554,6 +645,14 @@ class RoverHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "source must be rover, bms, garmin, zeus, cerbo or climate"})
                 return
             self._send_json(200 if payload.get("ok") else 404, payload)
+            return
+
+        if path == "/api/mercedes":
+            latest = read_mercedes_latest()
+            if latest is None:
+                self._send_json(503, {"ok": False, "error": "no Mercedes readings yet"})
+                return
+            self._send_json(200, {"ok": True, **latest})
             return
 
         if path == "/health":

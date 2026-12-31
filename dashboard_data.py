@@ -505,7 +505,16 @@ CLIMATE_COLS = {
 }
 TEXT_KEEP.update({"hvac_mode", "ac_fan_speed", "timberline_mode", "maxxair_speed"})
 DECIMALS.update({"call_cool": 0, "call_heat": 0,
-                 "timberline_zone1": 0, "timberline_hot_water": 0, "maxxair_on": 0})
+                 "timberline_zone1": 0, "timberline_hot_water": 0, "maxxair_on": 0,
+                 "outside_temp_f": 1, "outside_humidity_pct": 0,
+                 "cloud_cover_pct": 0, "weather_code": 0})
+
+WEATHER_COLS = {
+    "outside_temp_f": "outside_temp_f",
+    "outside_humidity_pct": "outside_humidity_pct",
+    "cloud_cover_pct": "cloud_cover_pct",
+    "weather_code": "weather_code",
+}
 
 # Which payload sections each dashboard tab needs. Live KPI summaries are always included.
 TAB_SECTIONS = {
@@ -515,7 +524,7 @@ TAB_SECTIONS = {
     "quad": {"rover", "bms", "garmin", "modes", "shore"},
     "alt": {"garmin", "bms", "zeus"},
     "cerbo": {"cerbo"},
-    "climate": {"climate", "garmin", "shore"},
+    "climate": {"climate", "weather", "garmin", "shore"},
     "raw": set(),
 }
 
@@ -608,8 +617,9 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
     ze = load(paths["zeus"], ZEUS_COLS, tz) if paths.get("zeus") else {"t": []}
     ce = load(paths["cerbo"], CERBO_COLS, tz) if paths.get("cerbo") else {"t": []}
     cl = load(paths["climate"], CLIMATE_COLS, tz) if paths.get("climate") else {"t": []}
-    starts = [s["t"][0] for s in (rv, bm, gm, ze, ce, cl) if s.get("t")]
-    ends = [s["t"][-1] for s in (rv, bm, gm, ze, ce, cl) if s.get("t")]
+    we = load(paths["weather"], WEATHER_COLS, tz) if paths.get("weather") else {"t": []}
+    starts = [s["t"][0] for s in (rv, bm, gm, ze, ce, cl, we) if s.get("t")]
+    ends = [s["t"][-1] for s in (rv, bm, gm, ze, ce, cl, we) if s.get("t")]
     t1 = max(ends + [now - 86400 * 3650]) + 60
     h = (hours_raw or "48").strip().lower()
     if h == "all":
@@ -714,6 +724,8 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
             for key in ("hvac_mode", "timberline_mode", "ac_fan_speed", "maxxair_speed")
         }
         out["climate_markers"] = climate_markers(cl, t0, t1)
+    if we.get("t"):
+        out["weather"] = pack(we, ["outside_temp_f", "outside_humidity_pct", "cloud_cover_pct", "weather_code"])
     out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
 
     # ---- events -------------------------------------------------------
@@ -948,12 +960,19 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                            "timberline_zone1": cl["timberline_zone1"][i],
                            "maxxair_on": cl["maxxair_on"][i], "maxxair_speed": cl["maxxair_speed"][i],
                            "call_cool": cl["call_cool"][i], "call_heat": cl["call_heat"][i]}
+    if we.get("t"):
+        i = len(we["t"]) - 1
+        live["weather"] = {"ts": we["ts_et"][i], "age_s": max(0, now - we["t"][i]),
+                           "outside_temp_f": _round("outside_temp_f", we["outside_temp_f"][i]),
+                           "outside_humidity_pct": _round("outside_humidity_pct", we["outside_humidity_pct"][i]),
+                           "cloud_cover_pct": _round("cloud_cover_pct", we["cloud_cover_pct"][i]),
+                           "weather_code": _round("weather_code", we["weather_code"][i])}
     out["live"] = live
     out["alternator"] = alternator_summary(gm, bm, ze, now, tz)
     if tab and tab in TAB_SECTIONS:
         keep = TAB_SECTIONS[tab]
         for key in ("rover", "bms", "garmin", "zeus", "cerbo", "modes", "shore", "climate",
-                    "climate_modes", "climate_markers"):
+                    "weather", "climate_modes", "climate_markers"):
             if key in ("climate_modes", "climate_markers"):
                 if "climate" not in keep:
                     out.pop(key, None)
@@ -967,5 +986,5 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
         out["since"] = since
     out["coverage"] = {k: ([s["ts_et"][0], s["ts_et"][-1]] if s.get("t") else None)
                        for k, s in (("rover", rv), ("bms", bm), ("garmin", gm), ("zeus", ze),
-                                    ("cerbo", ce), ("climate", cl))}
+                                    ("cerbo", ce), ("climate", cl), ("weather", we))}
     return out

@@ -243,7 +243,8 @@ def safe_rows(reader):
 def _default_paths() -> list[str]:
     base = os.environ.get("ROVER_DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
     names = ["rover-1min.csv", "bms-1min.csv", "garmin-1min.csv", "climate-1min.csv",
-             "zeus-1min.csv", "cerbo-1min.csv", "logger-restarts.csv"]
+             "zeus-1min.csv", "cerbo-1min.csv", "mercedes-1hr.csv", "weather-1hr.csv",
+             "logger-restarts.csv"]
     return [os.path.join(base, n) for n in names]
 
 
