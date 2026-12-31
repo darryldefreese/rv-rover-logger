@@ -30,6 +30,7 @@ import urllib.request
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 import csv_durable  # noqa: E402  (tolerant CSV reading)
+import local_tz  # noqa: E402  (van-local display zone from GPS)
 CONFIG = os.path.join(BASE, "ntfy_config.json")
 STATE = os.path.join(BASE, "power_alerts_state.json")
 LOCK = os.path.join(BASE, ".power_alerts.lock")
@@ -339,7 +340,8 @@ class Snap:
         return self.b["_t"].strftime(TS_FMT) if self.b else None
 
     def stamp(self):
-        return self.now.strftime("%a %b %-d, %-I:%M %p") + " ET"
+        # Alert text uses the van's local zone. Log files and CSV stamps stay ET.
+        return local_tz.format_alert_stamp(self.now)
 
 
 def battery_line(s):

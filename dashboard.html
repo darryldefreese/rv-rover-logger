@@ -99,11 +99,41 @@ var MODE={'Not Charging':'#9aa3ad','MPPT':'#2a9d8f','Boost':'#f0a020','Float':'#
 var RS='#c026d3',SD='#475569';
 var SNAP=window.__SNAPSHOT__||null;
 var EV={relay1_closed:'#2a9d8f',relay1_open:'#c0392b',vebus_state:'#1f6fd1',vebus_mode:'#1f4e79',vebus_alarm:'#c0392b',vebus_alarm_clear:'#2a9d8f',bms_alarm:'#c0392b',bms_alarm_clear:'#2a9d8f',allow_charge:'#7b4fc9',logger_restart:RS,logger_shutdown:SD,shore_on:'#2ea043',shore_off:'#c0392b',bms_charge_start:'#2ea043',bms_charge_stop:'#c0392b',mode:'#f0a020',pv_drop:'#1f4e79',pv_back:'#1f6fd1'};
-var F=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'});
-var FD=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'});
-var FH=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric'});
-var FM=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',minute:'2-digit'});
-var FT=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+var DTZ='America/New_York',DLAB='ET';
+var F=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',hour:'numeric',minute:'2-digit'});
+var FD=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',month:'short',day:'numeric'});
+var FH=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,hour:'numeric'});
+var FM=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,minute:'2-digit'});
+var FT=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+
+function setDisplayTz(d){
+ var z=d&&d.display_tz;
+ var name=(z&&z.iana)||'America/New_York';
+ DLAB=(z&&z.label)||'ET';
+ if(name===DTZ)return;
+ try{new Intl.DateTimeFormat('en-US',{timeZone:name}).format(0)}catch(e){name='America/New_York';DLAB='ET'}
+ DTZ=name;
+ F=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',hour:'numeric',minute:'2-digit'});
+ FD=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',month:'short',day:'numeric'});
+ FH=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,hour:'numeric'});
+ FM=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,minute:'2-digit'});
+ FT=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+}
+function etParts(ms){
+ var f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ var o={};f.formatToParts(new Date(ms)).forEach(function(p){o[p.type]=p.value});return o;
+}
+function parseEt(s){
+ if(!s)return null;
+ if(/[zZ]|[+-]\d\d:?\d\d$/.test(s))return new Date(s);
+ var m=String(s).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+ if(!m)return new Date(s);
+ var desired=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0));
+ var inst=desired;
+ for(var i=0;i<2;i++){var p=etParts(inst);var wall=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second);inst=desired-(wall-inst)}
+ return new Date(inst);
+}
+function etLocal(s){var d=parseEt(s);return d&&!isNaN(d)?FT.format(d):String(s||'')}
 function ts(off){return (D.t0+off)*1000}
 function n(v,d){return v==null?'–':Number(v).toLocaleString('en-US',{minimumFractionDigits:d||0,maximumFractionDigits:d||0})}
 function sgn(v,d){return v==null?'–':(v>0?'+':'')+n(v,d)}
@@ -124,7 +154,7 @@ function kpis(){
   $('ga').textContent=age(g.age_s);$('ga').className='age'+(g.age_s>300?' stale':'')}
  if(!r){var rp=relayPill(); if(rp)$('rs').innerHTML=rp}
  altcard();
- $('upd').textContent=SNAP?('Snapshot '+FT.format(new Date(SNAP.captured_iso||SNAP.captured_et))+' ET'):'Updated '+FT.format(Date.now())+' ET';
+ $('upd').textContent=SNAP?('Snapshot '+FT.format(new Date(SNAP.captured_iso||SNAP.captured_et))+' '+DLAB):'Updated '+FT.format(Date.now())+' '+DLAB;
 }
 function kw(w){return w==null?'–':Math.abs(w)>=1000?n(w/1000,2)+' kW':n(w)+' W'}
 function ago(s){if(s==null)return '';return s<3600?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'}
@@ -153,7 +183,7 @@ function cerbo(){
     +'<br>MultiPlus-II: <b>'+esc(L.vebus_state_name||'–')+'</b> · mode '+esc(L.vebus_mode_name||'–')+' · AC in '+n(L.ac_in_p)+' W · AC out '+n(L.ac_out_p)+' W'
     +'<br>BMS limits: CVL '+n(L.bms_cvl_v,2)+' V · CCL '+n(L.bms_ccl_a,1)+' A · DCL '+n(L.bms_dcl_a,1)+' A · Allow-to-Charge '+esc(allow)
     +'<br>Alarms: '+(al.length?esc(al.join('; ')):'none active')
-    +' · <span class="muted">'+esc(L.ts||'')+' ET</span>';
+    +' · <span class="muted">'+esc(L.ts?etLocal(L.ts):'')+' '+DLAB+'</span>';
   }
  }
  var panels=[
@@ -185,7 +215,7 @@ function altcard(){
   sub.innerHTML=t;$('za').textContent=L?ago(L.age_s):'';
  }
  var ai=$('altinfo');if(ai){var x='';
-  if(L){x='Last engine run '+esc(L.start_label)+' → '+esc(L.end_label)+' ET ('+n(L.minutes)+' min)';
+  if(L){x='Last engine run '+esc(L.start_label)+' → '+esc(L.end_label)+' '+DLAB+' ('+n(L.minutes)+' min)';
    if(L.rpm_avg!=null)x+=' · RPM avg '+n(L.rpm_avg)+', max '+n(L.rpm_max);
    if(L.net_a_avg!=null)x+=' · net house avg '+sgn(L.net_a_avg,1)+' A';
    if(L.zeus)x+='<br>Zeus (approx.): '+n(L.zeus.samples)+' samples · gross avg '+n(L.zeus.a_avg,1)+' A / '+kw(L.zeus.w_avg)+' · max '+n(L.zeus.a_max,1)+' A / '+kw(L.zeus.w_max)+' · max '+n(L.zeus.v_max,2)+' V · setpoint '+n(L.zeus.setpoint_v,1)+' V';
@@ -311,13 +341,13 @@ function draw(cv,panels,opt){
 function timeTicks(span){
  var out=[],hrs=span/3600,step=hrs<=13?1:hrs<=26?3:hrs<=50?3:hrs<=170?12:24;
  if(step===3&&window.innerWidth<560&&hrs>26)step=6;
- var d=new Date(D.t0*1000);
- // iterate hour by hour in ET using labels
- var o=0,start=Math.ceil(D.t0/3600)*3600;
- for(var t=start;t<=D.t1;t+=3600){var ms=t*1000,mi=+FM.format(ms);if(mi!==0)continue;
-  var hh=FH.format(ms),isMid=/^12\s?AM$/i.test(hh);var h24=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',hour12:false}).format(ms)%24;
+ // iterate in 15-minute steps so local hour boundaries are found in any zone
+ var start=Math.ceil(D.t0/900)*900;
+ for(var t=start;t<=D.t1;t+=900){var ms=t*1000,mi=+FM.format(ms);if(mi!==0)continue;
+  var hh=FH.format(ms),isMid=/^12\s?AM$/i.test(hh);var h24=new Intl.DateTimeFormat('en-US',{timeZone:DTZ,hour:'numeric',hour12:false}).format(ms)%24;
   if(!isMid&&h24%step!==0)continue;
   out.push({o:t-D.t0,mid:isMid,lab:isMid?FD.format(ms).replace(/^\w+, /,''):hh.replace(' ','')})}
+ if(out.length)out[out.length-1].lab+=' '+DLAB;
  return out}
 function near(src,k,o,tol){if(!src)return null;var t=src.t,lo=0,hi=t.length-1;if(!t.length)return null;while(lo<hi){var m=(lo+hi)>>1;if(t[m]<o)lo=m+1;else hi=m}
  var b=lo;if(lo>0&&Math.abs(t[lo-1]-o)<Math.abs(t[lo]-o))b=lo-1;if(Math.abs(t[b]-o)>(tol||150))return null;return src[k][b]}
@@ -360,7 +390,7 @@ function shore(){
  var panels=[{h:hh,title:'Shore power (W) & charger AC input (W)',left:[{src:g,k:'shore_w',col:'#2ea043',w:1.8},{src:g,k:'ac_input_w',col:'#1f6fd1',w:1.4,dash:[5,3]}],zero:true,shoreMarks:true},
   {h:hh,title:'AC load (W), DC load (W), house battery power (W, Garmin)',left:[{src:g,k:'ac_load_w',col:'#e07b00',w:1.6},{src:dl,k:'v',col:'#7b4fc9',w:1.4},{src:g,k:'house_power_w',col:'#d1495b',w:1.4}],zero:true,gap:0}];
  cv._h=4+panels.reduce(function(a,p){return a+p.h+6+(p.title?15:0)},0)+20;cv._panels=panels;draw(cv,panels,{piMarks:true});
- var lim=g.shore_limit_a?(g.shore_limit_a.filter(function(x){return x!=null}).pop()):null;$('gl').textContent=(D.coverage&&D.coverage.garmin?'Garmin log starts '+D.coverage.garmin[0]+' ET':'No Garmin data')+(lim!=null?' · shore limit '+lim+' A':'');
+ var lim=g.shore_limit_a?(g.shore_limit_a.filter(function(x){return x!=null}).pop()):null;$('gl').textContent=(D.coverage&&D.coverage.garmin?'Garmin log starts '+etLocal(D.coverage.garmin[0])+' '+DLAB:'No Garmin data')+(lim!=null?' · shore limit '+lim+' A':'');
 }
 function quad(){
  var cv=$('c4'),mob=cv.clientWidth<560,r=D.rover||{},b=D.bms||{},g=D.garmin||{},hh=mob?105:135;
@@ -394,7 +424,7 @@ function bind(cv){
  function mv(e){if(!D||!cv._geo)return;var rc=cv.getBoundingClientRect(),pt=e.touches?e.touches[0]:e,px=pt.clientX-rc.left,G=cv._geo;
   if(px<G.L||px>G.W-G.R){lv();return}
   var o=Math.round((px-G.L)/(G.W-G.L-G.R)*(D.t1-D.t0));cv._cx=o;views[tab][1]();
-  var r=D.rover,b=D.bms,g=D.garmin,h='<b>'+FT.format(ts(o))+' ET</b>';
+  var r=D.rover,b=D.bms,g=D.garmin,h='<b>'+FT.format(ts(o))+' '+DLAB+'</b>';
   function row(l,v){h+='<br>'+l+': '+v}
   if(r){row('PV',n(near(r,'pv_v',o),1)+' V · '+n(near(r,'pv_w',o))+' W');var sc=near(r,'state_code',o);if(sc!=null)row('Rover mode',{0:'Not Charging',2:'MPPT',4:'Boost',5:'Float'}[sc]||sc)}
   if(b){row('Battery',n(near(b,'pack_v',o),2)+' V · '+n(near(b,'soc_pct',o))+'% · '+sgn(near(b,'power_w',o))+' W');var a=near(b,'cell_min_v',o),z=near(b,'cell_max_v',o);if(a!=null&&z!=null)row('Cell spread',Math.round((z-a)*1000)+' mV')}
@@ -462,7 +492,7 @@ function applyPayload(j,delta){
  var wasDown=!!D.downsampled;
  var shift=D.t0-j.t0;
  SERIES.forEach(function(k){if(j[k])D[k]=mergeSeries(D[k],j[k],shift);else if(D[k])rebase(D[k],shift)});
- ['modes','shore','sky','events','restarts','climate_modes','climate_markers','live','alternator','coverage','t0','t1','now','downsampled','hours'].forEach(function(k){if(k in j)D[k]=j[k]});
+ ['modes','shore','sky','events','restarts','climate_modes','climate_markers','live','alternator','coverage','t0','t1','now','downsampled','hours','display_tz'].forEach(function(k){if(k in j)D[k]=j[k]});
  // Merged history keeps the older rows, so it stays downsampled if it was before.
  if(wasDown)D.downsampled=true;
 }
@@ -477,6 +507,7 @@ function load(opt){
  return fetch(q).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
   if(seq!==loadSeq)return;
   applyPayload(j,!!opt.delta&&since!=null);
+  setDisplayTz(D);
   if(!opt.delta){loaded={};}
   loaded[tab]=true;
   render();
@@ -488,7 +519,7 @@ function ensureTab(){
  $('err').textContent='';
  fetch('/api/dashboard?hours='+encodeURIComponent(hours)+'&tab='+encodeURIComponent(tab)).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
   if(seq!==loadSeq)return;
-  applyPayload(j,false);loaded[tab]=true;render();
+  applyPayload(j,false);setDisplayTz(D);loaded[tab]=true;render();
  }).catch(function(e){$('err').textContent='Load failed: '+e.message})}
 
 $('rng').onclick=function(e){var b=e.target.closest('button');if(!b)return;hours=b.dataset.h;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});snapHref();loaded={};load()};
@@ -509,10 +540,11 @@ if(SNAP){
  $('rng').hidden=true;
  var dl=document.querySelector('.dl');if(dl)dl.hidden=true;
  var hl={'12':'12h','24':'24h','48':'48h','168':'7d','all':'All'}[hours]||hours+'h';
- var cap=SNAP.captured_iso?new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(SNAP.captured_iso)):SNAP.captured_et;
- var note=$('snapnote');note.hidden=false;note.textContent='Offline snapshot · '+hl+' · captured '+cap+' ET';
+ var cap=SNAP.captured_iso?new Intl.DateTimeFormat('en-US',{timeZone:DTZ,month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(SNAP.captured_iso)):etLocal(SNAP.captured_et);
+ var note=$('snapnote');note.hidden=false;note.textContent='Offline snapshot · '+hl+' · captured '+cap+' '+DLAB;
  document.title='RV Power Logger · offline snapshot';
  D=SNAP.dashboard;
+ setDisplayTz(D);
 }
 snapHref();
 if(SNAP){render();if(tab==='raw')raw()}else load();

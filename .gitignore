@@ -30,3 +30,8 @@ cerbo_session.json
 # Mercedes & weather runtime snapshots (never commit)
 mercedes-latest.json
 weather-latest.json
+
+# Van location fallback and timezone lookup cache (never commit coordinates)
+location.local.json
+tz-cache.json
+.tzlibs/

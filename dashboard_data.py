@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import csv_durable  # noqa: E402  (tolerant CSV reading)
 from datetime import datetime, timedelta, timezone
 
-LAT, LON = 33.9562, -83.9880  # Lawrenceville, GA
+import local_tz  # noqa: E402  (GPS location and van-local display zone)
 GAP_S = 180                   # break chart lines across logger gaps > 3 min
 TARGET_POINTS = 700
 CELL_OK = (2.0, 4.5)          # plausible LiFePO4 cell voltage window (filters garbled reads)
@@ -276,7 +276,7 @@ def _minmax_pick(t, series_list, idx, buckets):
     return sorted(keep)
 
 
-def sun_events(day, tz):
+def sun_events(day, tz, lat_deg, lon_deg):
     base=datetime(day.year,day.month,day.day,12,tzinfo=tz).astimezone(timezone.utc)
     jd=base.timestamp()/86400+2440587.5
     T=(jd-2451545.0)/36525
@@ -295,8 +295,8 @@ def sun_events(day, tz):
     L0r=math.radians(L0)
     eqt=4*math.degrees(y*math.sin(2*L0r)-2*e*math.sin(Mr)+4*e*y*math.sin(Mr)*math.cos(2*L0r)-0.5*y*y*math.sin(4*L0r)-1.25*e*e*math.sin(2*Mr))
     off=datetime(day.year,day.month,day.day,12,tzinfo=tz).utcoffset().total_seconds()/60
-    noon=720-4*LON-eqt+off  # minutes local
-    lat=math.radians(LAT)
+    noon=720-4*lon_deg-eqt+off  # minutes local
+    lat=math.radians(lat_deg)
     def ha(elev):
         c=(math.cos(math.radians(90-elev))-math.sin(lat)*math.sin(dec))/(math.cos(lat)*math.cos(dec))
         return math.degrees(math.acos(c)) if -1<=c<=1 else None
@@ -308,13 +308,38 @@ def sun_events(day, tz):
         out.append(datetime(day.year,day.month,day.day,tzinfo=tz)+timedelta(minutes=m))
     return out
 
-def sky_bands(t0: int, t1: int, tz) -> list:
+def sky_bands(t0: int, t1: int, tz, lat_deg=None, lon_deg=None, samples=None) -> list:
+    """Night / twilight / daylight bands.
+
+    Sunrise, sunset and twilight are computed for the van's position. When
+    mercedes-1hr.csv has GPS history, each event uses the position recorded
+    at that event (last hourly sample at or before it). Otherwise every event
+    uses the latest GPS, or the local fallback location. With no location at
+    all, no bands are returned.
+    """
+    if lat_deg is None or lon_deg is None:
+        if not samples:
+            return []
+        lat_deg, lon_deg = samples[-1][1], samples[-1][2]
+    fallback = (lat_deg, lon_deg)
     # Build ordered list of (time, kind)
     evs = []
     end = datetime.fromtimestamp(t1, tz).date() + timedelta(days=1)
     d = datetime.fromtimestamp(t0, tz).date() - timedelta(days=1)
     while d <= end:
-        dawn, rise, sset, dusk = sun_events(d, tz)
+        noon = int(datetime(d.year, d.month, d.day, 12, tzinfo=tz).timestamp())
+        plat, plon = local_tz.position_at(samples or [], noon, fallback)
+        dawn, rise, sset, dusk = sun_events(d, tz, plat, plon)
+        # Recompute each event at the position recorded when that event happened.
+        base = [dawn, rise, sset, dusk]
+        refined = []
+        for i, ev in enumerate(base):
+            if ev is None:
+                refined.append(None)
+                continue
+            elat, elon = local_tz.position_at(samples or [], int(ev.timestamp()), fallback)
+            refined.append(base[i] if (elat, elon) == (plat, plon) else sun_events(d, tz, elat, elon)[i])
+        dawn, rise, sset, dusk = refined
         for ev, k in ((dawn, "dawn"), (rise, "rise"), (sset, "set"), (dusk, "dusk")):
             if ev is not None:
                 evs.append((int(ev.timestamp()), k))
@@ -611,6 +636,13 @@ def climate_markers(cl: dict, t0: int, t1: int) -> list:
 
 def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | None = None) -> dict:
     now = int(datetime.now(tz).timestamp())
+    disp = local_tz.public_display_zone()
+    label_tz = tz
+    try:
+        from zoneinfo import ZoneInfo
+        label_tz = ZoneInfo(disp["iana"])
+    except Exception:
+        label_tz = tz
     rv = load(paths["rover"], ROVER_COLS, tz)
     bm = load(paths["bms"], BMS_COLS, tz)
     gm = load(paths["garmin"], GARMIN_COLS, tz)
@@ -726,14 +758,19 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
         out["climate_markers"] = climate_markers(cl, t0, t1)
     if we.get("t"):
         out["weather"] = pack(we, ["outside_temp_f", "outside_humidity_pct", "cloud_cover_pct", "weather_code"])
-    out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz)]
+    loc_lat, loc_lon, _loc_src = local_tz.resolve_location()
+    samples = local_tz.load_history(tz=tz)
+    if loc_lat is None and samples:
+        loc_lat, loc_lon = samples[-1][1], samples[-1][2]
+    out["sky"] = [[s - t0, e - t0, k] for s, e, k in sky_bands(t0, t1, tz, loc_lat, loc_lon, samples)]
+    out["display_tz"] = disp
 
     # ---- events -------------------------------------------------------
     ev = []
 
     def add(t, kind, text):
         if t0 <= t <= t1:
-            ev.append({"t": t - t0, "ts": t, "kind": kind, "label": _fmt(tz, t), "text": text})
+            ev.append({"t": t - t0, "ts": t, "kind": kind, "label": _fmt(label_tz, t), "text": text})
 
     def bms_note(t):
         k = _nearest(bm, t) if bm.get("t") else None
@@ -891,10 +928,10 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                         text = "Logger restarted"
                     if t0 <= t <= max(t1, now):
                         restarts.append({"t": t - t0, "reason": reason or "restart",
-                                         "approx": source == "seed_gap", "label": _fmt(tz, t), "text": text})
+                                         "approx": source == "seed_gap", "label": _fmt(label_tz, t), "text": text})
                         ev.append({"t": t - t0, "ts": t,
                                    "kind": "logger_shutdown" if reason == "graceful_shutdown" else "logger_restart",
-                                   "label": _fmt(tz, t), "text": text})
+                                   "label": _fmt(label_tz, t), "text": text})
         except OSError:
             pass
     restarts.sort(key=lambda e: e["t"])
@@ -968,7 +1005,7 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
                            "cloud_cover_pct": _round("cloud_cover_pct", we["cloud_cover_pct"][i]),
                            "weather_code": _round("weather_code", we["weather_code"][i])}
     out["live"] = live
-    out["alternator"] = alternator_summary(gm, bm, ze, now, tz)
+    out["alternator"] = alternator_summary(gm, bm, ze, now, label_tz)
     if tab and tab in TAB_SECTIONS:
         keep = TAB_SECTIONS[tab]
         for key in ("rover", "bms", "garmin", "zeus", "cerbo", "modes", "shore", "climate",
