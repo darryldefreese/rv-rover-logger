@@ -632,7 +632,8 @@ def climate_markers(cl: dict, t0: int, t1: int) -> list:
     return out
 
 
-def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | None = None) -> dict:
+def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | None = None,
+          weather_since: int | None = None) -> dict:
     now = int(datetime.now(tz).timestamp())
     disp = local_tz.public_display_zone()
     label_tz = tz
@@ -668,12 +669,13 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
     out = {"ok": True, "hours": "all" if hours is None else hours, "tz": str(tz), "now": now,
            "t0": t0, "t1": t1, "downsampled": False}
 
-    def pack(s, names, extra_keep=()):
+    def pack(s, names, extra_keep=(), cursor=None):
         a, z = _win(s, t0 - 60, t1) if s.get("t") else (0, 0)
         idx = list(range(a, z))
         window_n = len(idx)
-        if since is not None:
-            idx = [i for i in idx if s["t"][i] > since]
+        cutoff = cursor if since is not None and cursor is not None else since
+        if cutoff is not None:
+            idx = [i for i in idx if s["t"][i] > cutoff]
         if full and window_n > TARGET_POINTS:
             # The flag describes the range, not this slice: a delta refresh returns
             # only a few new rows, but the rows the page already holds for a 48 h+
@@ -755,7 +757,10 @@ def build(paths: dict, hours_raw: str, tz, tab: str | None = None, since: int | 
         }
         out["climate_markers"] = climate_markers(cl, t0, t1)
     if we.get("t"):
-        out["weather"] = pack(we, ["outside_temp_f", "outside_humidity_pct", "cloud_cover_pct", "weather_code"])
+        # The Climate chart displays only temperature and (in its tooltip) humidity.
+        weather_fields = (["outside_temp_f", "outside_humidity_pct"] if tab == "climate"
+                          else ["outside_temp_f", "outside_humidity_pct", "cloud_cover_pct", "weather_code"])
+        out["weather"] = pack(we, weather_fields, cursor=weather_since)
     loc_lat, loc_lon, _loc_src = local_tz.resolve_location()
     samples = local_tz.load_history(tz=tz)
     if loc_lat is None and samples:

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Hourly GPS-based local weather logger using Open-Meteo (free, no API key).
+"""GPS-based local weather logger using Open-Meteo (free, no API key).
 
 Reads the latest valid GPS coordinates from mercedes-latest.json and logs
 current outside temperature (°F), relative humidity (%), cloud cover (%),
 and WMO weather code to weather-1hr.csv + weather-latest.json.
+The original weather-1hr.csv file name retains the earlier hourly history.
 
-Runs 24/7 once per hour (even during Mercedes' overnight WebSocket quiet
+Runs 24/7 every 10 minutes (even during Mercedes' overnight WebSocket quiet
 window) using the last known GPS position so Outside Temp plots smoothly
 all day on the Climate chart. Standard library only.
 """

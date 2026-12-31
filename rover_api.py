@@ -624,8 +624,16 @@ class RoverHandler(BaseHTTPRequestHandler):
                     since = int(float(since_raw))
                 except ValueError:
                     since = None
+            weather_since = None
+            weather_raw = (qs.get("wsince") or [""])[0].strip()
+            if weather_raw:
+                try:
+                    weather_since = int(weather_raw)
+                except ValueError:
+                    weather_since = None
             try:
-                payload = dashboard_data.build(_paths(), hours_raw, ET, tab=tab, since=since)
+                payload = dashboard_data.build(_paths(), hours_raw, ET, tab=tab, since=since,
+                                               weather_since=weather_since)
             except Exception as exc:  # never take the API down over a dashboard error
                 self._send_json(500, {"ok": False, "error": f"dashboard error: {exc}"})
                 return

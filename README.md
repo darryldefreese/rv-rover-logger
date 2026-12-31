@@ -97,6 +97,18 @@ the `bluetooth` group, or run via a user that BlueZ allows).
 
 `logger.log` is trimmed automatically when it grows past 64 KB.
 
+### Outside temperature
+
+Schedule `weather_logger.py` every 10 minutes, 24/7:
+
+```
+7-59/10 * * * * /usr/bin/timeout 30 /usr/bin/python3 $HOME/rv-rover-logger/weather_logger.py >> $HOME/rv-rover-logger/weather_logger.log 2>&1
+```
+
+Each run fetches current weather from Open-Meteo for the last known GPS position
+from the hourly Mercedes poll. Samples are appended to `weather-1hr.csv`; this
+original file name is retained so earlier hourly readings stay on the Climate chart.
+
 ## CSV columns
 
 `timestamp_et, battery_v, rover_soc_pct, charge_a, pv_v, pv_a, pv_w, state_code,

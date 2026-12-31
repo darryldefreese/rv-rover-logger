@@ -485,6 +485,17 @@ function mergeSeries(oldS,newS,shift){
 function applyPayload(j,delta){
  if(!D||!delta||!j.delta||String(D.hours)!==String(j.hours)){
   if(D&&j.partial&&String(D.hours)===String(j.hours)&&!delta){
+   // Retained series from other tabs are offsets from the old window start.
+   var ps=D.t0-j.t0;
+   if(ps){
+    SERIES.forEach(function(k){if(!(k in j))rebase(D[k],ps)});
+    var seg=function(a){(a||[]).forEach(function(x){x[0]+=ps;if(typeof x[1]==='number')x[1]+=ps})};
+    ['modes','shore','sky'].forEach(function(k){if(!(k in j))seg(D[k])});
+    if(!('climate_modes' in j)&&D.climate_modes)Object.keys(D.climate_modes).forEach(function(k){seg(D.climate_modes[k])});
+    if(!('climate_markers' in j))(D.climate_markers||[]).forEach(function(x){x[0]+=ps});
+    ['events','restarts'].forEach(function(k){if(!(k in j))(D[k]||[]).forEach(function(x){x.t+=ps})});
+   }
+   if(j.tab==='climate'&&!('weather' in j))delete D.weather;
    Object.keys(j).forEach(function(k){D[k]=j[k]});
   }else D=j;
   return;
@@ -503,7 +514,17 @@ function load(opt){
  var seq=++loadSeq;
  var q='/api/dashboard?hours='+encodeURIComponent(hours)+tabQuery();
  var since=opt.delta?latestTs():null;
- if(since!=null)q+='&since='+since;
+ if(since!=null){
+  // Track weather separately so refreshes don't resend minute-by-minute data
+  // collected since the last weather sample.
+  var ws=D.weather;
+  if(ws&&ws.t&&ws.t.length){
+   var fast=null;
+   SERIES.forEach(function(k){if(k==='weather')return;var s=D[k];if(s&&s.t&&s.t.length){var t=D.t0+s.t[s.t.length-1];if(fast==null||t<fast)fast=t}});
+   if(fast!=null){since=fast;q+='&wsince='+(D.t0+ws.t[ws.t.length-1]);}
+  }
+  q+='&since='+since;
+ }
  return fetch(q).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
   if(seq!==loadSeq)return;
   applyPayload(j,!!opt.delta&&since!=null);
@@ -514,7 +535,12 @@ function load(opt){
  }).catch(function(e){$('err').textContent='Load failed: '+e.message})}
 function ensureTab(){
  if(SNAP||tab==='raw'){if(tab==='raw')raw();else render();return}
- if(loaded[tab]){render();return}
+ if(loaded[tab]){
+  render();
+  // Another tab may have refreshed since Climate was last shown.
+  if(tab==='climate'&&D&&D.tab&&D.tab!=='climate')load({delta:true});
+  return;
+ }
  var seq=++loadSeq;
  $('err').textContent='';
  fetch('/api/dashboard?hours='+encodeURIComponent(hours)+'&tab='+encodeURIComponent(tab)).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
